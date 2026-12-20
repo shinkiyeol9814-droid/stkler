@@ -36,7 +36,10 @@ jobs:
         if: github.event_name == 'schedule'
         run: |
           today=$(TZ=Asia/Seoul date +%F)
-          if grep -q "\"last_run\": \"$today" docs/status.json 2>/dev/null; then
+          # 예비 실행은 앞 실행이 끝나길 기다렸다 돌 때도 예약 시점 커밋을 체크아웃한다 → 앞 실행이 올린 status.json을 못 본다.
+          # 그래서 main의 최신 status.json을 받아 본다 (2026-12-20: 03:00 배치 뒤 예비 실행이 전체 배치를 한 번 더 돌았다).
+          git fetch -q --depth=1 origin "${GITHUB_REF_NAME}" && git show FETCH_HEAD:docs/status.json > /tmp/status.json 2>/dev/null || cp docs/status.json /tmp/status.json
+          if grep -q "\"last_run\": \"$today" /tmp/status.json 2>/dev/null; then
             echo "::notice::오늘($today) 이미 돌았음 — 예비 실행 건너뜀"; echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
