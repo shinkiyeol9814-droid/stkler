@@ -180,9 +180,12 @@ class LocalStore:
 def _retry_client():
     """구글 시트가 잠깐 내는 오류(429·5xx)면 2·4·8·16·32·64초 쉬고 다시 보내는 gspread HTTP 클라이언트.
     2026-12-18 새벽 build가 company 탭을 쓰다 APIError [500]으로 끝났다 — 그때까지 재시도가 없었다.
-    줄 덧붙이기(:append)는 5xx면 다시 보내지 않는다(서버가 실제로 받고 500을 냈으면 줄이 두 번 붙는다)."""
+    줄 덧붙이기(:append)는 5xx면 다시 보내지 않는다(서버가 실제로 받고 500을 냈으면 줄이 두 번 붙는다).
+    연결 끊김·시간 초과도 같은 간격으로 다시 보낸다(2026-12-19 새벽 dart_full이 시트 저장 중 RemoteDisconnected로 멈췄다).
+    단 :append는 연결 자체가 안 된 경우(ConnectTimeout)만 다시 보낸다 — 보낸 뒤 끊겼으면 서버가 받았을 수 있다."""
     import time
     import gspread
+    import requests
 
     class RetryClient(gspread.HTTPClient):
         WAITS = (2, 4, 8, 16, 32, 64)
@@ -197,6 +200,12 @@ def _retry_client():
                     if w is None or not again:
                         raise
                     print(f"  ! 시트 {code} — {w}초 뒤 다시 보냄 ({n + 1}/{len(self.WAITS)})", flush=True)
+                    time.sleep(w)
+                except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+                    sent = not isinstance(e, requests.exceptions.ConnectTimeout)   # 요청이 서버에 닿았을 수 있음
+                    if w is None or (sent and ":append" in str(endpoint)):
+                        raise
+                    print(f"  ! 시트 연결 {type(e).__name__} — {w}초 뒤 다시 보냄 ({n + 1}/{len(self.WAITS)})", flush=True)
                     time.sleep(w)
 
     return RetryClient
