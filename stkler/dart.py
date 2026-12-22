@@ -43,22 +43,88 @@ def key():
 
 CALLS = 0   # 이번 실행에서 부른 횟수 (하루 한도 관리용)
 
+# 연결이 끊겼을 때 (2026-12-22: 새벽에 1시간쯤 연결이 안 돼 2,400여 건이 그대로 버려졌다 — 요청이 몰려 잠시 막힌 것으로 짐작)
+GAP = 60 / float(os.environ.get("DART_PER_MIN", "600"))      # 요청 사이 간격(초) — 스레드가 몇 개든 1분에 이만큼까지만
+DOWN_AFTER = 8          # 요청이 이만큼 연달아 안 되면(각각 3번씩 시도) 끊긴 것으로 본다
+PAUSE = 300             # 끊기면 모두 이만큼(초) 쉬었다 하던 요청부터 다시
+MAX_WAIT = 600          # 한 번 실행에서 쉬는 시간의 합 — 새벽 전체 배치는 batch.py가 늘린다
+DEADLINE = float("inf")     # 이 시각을 넘겨서까지 쉬지는 않는다(batch.py가 넣는다)
+WAITED = 0              # 쉰 시간(초)
+FAILS = 0               # 끝내 못 받은 요청 수
+_next = _until = 0.0    # 다음 요청을 보내도 되는 시각, 쉬는 중이면 끝나는 시각
+_streak, _gave_up = 0, False
+
+
+class Down(RateLimited):
+    """DART에 연결이 안 돼 오늘은 그만둔다 — 한도 초과처럼 그 단계를 멈추고 다음 실행이 이어 받는다."""
+
+
+def _turn():
+    """보낼 차례를 기다린다: 쉬는 중이면 끝날 때까지, 아니면 GAP 간격으로."""
+    global _next
+    while True:
+        with _LOCK:
+            now = time.time()
+            if now >= _until:
+                at = max(now, _next)
+                _next = at + GAP
+                wait = at - now
+                break
+            if _gave_up:
+                raise Down("DART 연결 안 됨")
+            wait = _until - now
+        time.sleep(wait)
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _failed(path, why):
+    """요청 하나가 3번 다 안 됐다. 쉬었다 다시 보낼 것이면 True, 포기면 예외."""
+    global _streak, _until, _gave_up, WAITED, FAILS
+    with _LOCK:
+        now = time.time()
+        _streak += 1
+        if now < _until and not _gave_up:            # 다른 스레드가 이미 쉬기로 했다
+            return True
+        if _streak >= DOWN_AFTER:
+            _until = now + PAUSE
+            if not _gave_up and WAITED + PAUSE <= MAX_WAIT and _until < DEADLINE:
+                WAITED += PAUSE
+                print(f"  DART 연결 끊김({why}) — {PAUSE // 60}분 쉬었다 다시 (지금까지 {WAITED // 60}분)", flush=True)
+                return True
+            if not _gave_up:
+                print(f"  DART 연결 끊김({why}) — 더 기다리지 않고 넘어간다", flush=True)
+            _gave_up = True                          # 이 뒤로는 PAUSE마다 한 번씩만 찔러 보고, 되면 다시 정상으로
+            FAILS += 1
+            raise Down(f"DART 연결 안 됨({why})")
+        FAILS += 1
+    raise RuntimeError(f"DART {path} 실패({why})")
+
 
 def _get(path, **params):
-    global CALLS
+    global CALLS, _streak, _gave_up
     params["crtfc_key"] = key()
-    for i in range(3):
-        try:
-            r = _session().get(f"{BASE}/{path}", params=params, timeout=60)
+    ok = False
+    while not ok:
+        why = ""
+        for i in range(3):
+            _turn()
+            try:
+                r = _session().get(f"{BASE}/{path}", params=params, timeout=60)
+                with _LOCK:
+                    CALLS += 1
+                if r.status_code == 200:
+                    ok = True
+                    break
+                why = f"HTTP {r.status_code}"
+            except Exception as e:
+                why = type(e).__name__               # 예외 글에는 키가 든 주소가 있어 종류만 남긴다(로그가 공개다)
+            time.sleep(1 + i)
+        if ok:
             with _LOCK:
-                CALLS += 1
-            if r.status_code == 200:
-                break
-        except Exception:
-            pass
-        time.sleep(1 + i)
-    else:
-        raise RuntimeError(f"DART {path} 실패")
+                _streak, _gave_up = 0, False
+        else:
+            _failed(path, why)
     if path.endswith(".xml"):
         return r.content
     j = r.json()

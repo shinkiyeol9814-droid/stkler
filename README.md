@@ -9,7 +9,7 @@
 - **수급 · 급증**: [kosdaq-surge](https://github.com/shinkiyeol9814-droid/kosdaq-surge) 화면을 임베드(`?embed=1&theme=`). 데이터는 그 리포 JSON 그대로
 
 ```
- 새벽 03:00 KST  GitHub Actions ──▶ 네이버 금융(시세·컨센서스·월봉)  ─┐
+ 새벽 01:30 KST  GitHub Actions ──▶ 네이버 금융(시세·컨센서스·월봉)  ─┐
                   (batch.py)   ──▶ DART OpenAPI(10년 재무·배당·개요) ─┴─▶ 구글시트(비공개, DB)
                                        서비스 계정으로 쓰기                      ▲
  브라우저 ── GitHub Pages(docs/, 코드만 공개) ── 구글 로그인(읽기 전용 토큰) ──┘ Sheets API로 직접 읽기
@@ -42,7 +42,7 @@ GitHub 자체 예약 실행은 몇 시간씩 늦거나 빠진다(2026-12-10 새�
 | 헤더 | `Accept: application/vnd.github+json`, `Authorization: Bearer <fine-grained 토큰, Contents: Read and write>` |
 | 일정 | 매일, Asia/Seoul, 시 3·8·12·16·19 × 분 0·30 |
 
-`scheduler.yml`이 시각을 보고 매일 03:00 → 새벽 배치(nightly), 평일 08:30·12:30·16:30·19:30 → 인사이트만 실행한다.
+`scheduler.yml`이 시각을 보고 매일 01:30 → 새벽 배치(nightly, 03:00은 예비), 평일 08:30·12:30·16:30·19:30 → 인사이트만 실행한다.
 나머지 tick은 아무것도 하지 않는다. 토큰은 cron-job.org에만 둔다.
 
 ## 사용자 추가 (요청 → 승인)

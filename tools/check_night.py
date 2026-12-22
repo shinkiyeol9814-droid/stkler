@@ -64,6 +64,14 @@ def check_log(lines, day):
         m = re.match(r"market: .*최근 (\d{8})", ln)
         if m and (datetime.strptime(day, "%Y-%m-%d") - datetime.strptime(m.group(1), "%Y%m%d")).days > 4:
             bad.append(f"market: 지수가 {m.group(1)}에서 멈춤")
+    # DART에 못 받은 요청 — 단계는 끝까지 돌아 성공처럼 보인다(2026-12-22: 2,400여 건이 실패했는데 '정상'으로 나왔다)
+    tot = next((m for ln in lines for m in [re.match(r"DART: 호출 (\d+)회 · 못 받은 요청 (\d+)건 · 끊겨서 쉰 시간 (\d+)분", ln)] if m), None)
+    fails = int(tot.group(2)) if tot else sum(bool(re.search(r"DART \S+ 실패", ln)) for ln in lines)
+    quit_ = any("DART 연결 끊김" in ln and "넘어간다" in ln for ln in lines)
+    if tot:
+        out.append(tot.group(0))
+    if quit_ or fails > 50:
+        bad.append(f"DART 연결 끊김: 못 받은 요청 {fails}건" + (" · 회복되지 않아 남은 DART 단계를 넘김" if quit_ else "") + " — 다음 배치가 다시 받음")
     miss = [s for s in STEPS if s not in seen]
     if miss:
         bad.append(f"돌지 않은 단계: {', '.join(miss)}")

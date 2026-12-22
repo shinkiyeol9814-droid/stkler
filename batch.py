@@ -38,6 +38,7 @@ DART_BUDGET = int(os.environ.get("DART_BUDGET", "15000"))   # 하루 20,000회 �
 # 배치 시작부터 이 시간(분)이 지나면 DART 단계는 멈추고 다음 단계로 넘어간다.
 # GitHub 잡 제한(5시간)에 걸려 통째로 취소되면 받은 것도 못 남기고 인사이트·build도 못 돈다.
 DART_MINUTES = float(os.environ.get("DART_MINUTES", "240"))
+DART_WAIT = int(os.environ.get("DART_WAIT", "75"))       # DART 연결이 끊기면 모두 합쳐 이만큼(분)까지 쉬었다 이어 받는다(전체 배치만)
 FLUSH_CALLS = 500       # DART를 이만큼 부를 때마다 받은 행과 진행 상태를 저장한다
 BUILD_MINUTES = float(os.environ.get("BUILD_MINUTES", "20"))  # dart_full 도중 이 간격으로 받은 종목만 화면에 반영
 _BUILD_CACHE = {}       # 중간 반영 때 그동안 안 바뀌는 탭은 한 번만 읽는다
@@ -81,6 +82,11 @@ def log(msg):
     """진행 로그 — 배치 시작부터 지난 시간과 DART 누적 호출 수를 붙인다."""
     m = (time.time() - T0) / 60
     print(f"  [{int(m // 60)}:{int(m % 60):02d} · DART {dart.CALLS:,}회] {msg}", flush=True)
+
+
+def dart_clock():
+    """단계별 시간 몫을 재는 시계 — DART가 끊겨 쉰 시간은 빼고 센다."""
+    return time.time() - dart.WAITED
 
 
 def dart_stop():
@@ -327,14 +333,14 @@ def step_dart_fq(st, meta, codes):
         jobs.setdefault((tier, rank[c], c), []).append((y, q, r.get("fs") or "CFS"))
     order = sorted(jobs)
     log(f"dart_fq: 받을 분기 {sum(map(len, jobs.values()))}개 ({len({k[2] for k in order})}사)")
-    t0, c0, done = time.time(), dart.CALLS, 0
+    t0, c0, done = dart_clock(), dart.CALLS, 0
 
     def one(key):
         return key[2], {f"{y}.{q}": dart.full_quarter(cc[key[2]], y, q, fs) for y, q, fs in sorted(jobs[key])}
 
     step = DART_WORKERS * 5
     for i in range(0, len(order), step):
-        if dart_stop() or dart.CALLS - c0 >= FQ_CALLS or time.time() - t0 > FQ_MINUTES * 60:
+        if dart_stop() or dart.CALLS - c0 >= FQ_CALLS or dart_clock() - t0 > FQ_MINUTES * 60:
             log(f"dart_fq: 오늘 몫이 다 돼 {i}/{len(order)}에서 멈춤 — 다음 실행이 이어 받는다")
             break
         part = order[i:i + step]
@@ -884,7 +890,7 @@ def step_biz(st, meta, codes):
     uni = [u for u in load_universe(st, codes) if u.get("corp_code")]
     job_cc = {u["code"]: u["corp_code"] for u in uni}
     index = {str(r["code"]).zfill(6): (str(r.get("src") or ""), int(r.get("lvl") or 0)) for r in st.read_cols("biz", 4)}
-    t0, c0 = time.time(), dart.CALLS
+    t0, c0 = dart_clock(), dart.CALLS
 
     new = {}                                               # 이미 받은 종목의 새 정기보고서 (공시 탭)
     for r in st.read("disclosure"):
@@ -938,7 +944,7 @@ def step_biz(st, meta, codes):
             + [(c, None, prev.get(c), 2) for c in deeper if c not in top])
     done, step = 0, BIZ_WORKERS * 2
     for i in range(0, len(jobs), step):
-        if dart_stop() or time.time() - t0 > BIZ_MINUTES * 60 or dart.CALLS - c0 > BIZ_CALLS:
+        if dart_stop() or dart_clock() - t0 > BIZ_MINUTES * 60 or dart.CALLS - c0 > BIZ_CALLS:
             log(f"biz: 시간·DART 몫이 다 돼 {done}/{len(jobs)}에서 멈춤 — 다음 실행이 이어 받는다")
             break
         with ThreadPoolExecutor(max_workers=BIZ_WORKERS) as ex:
@@ -1115,6 +1121,9 @@ def main():
     codes = {c.strip() for c in a.codes.split(",") if c.strip()}
     steps = list(STEPS) + ["build"] if a.steps == "all" else a.steps.split(",")
 
+    dart.DEADLINE = T0 + DART_MINUTES * 60
+    if a.steps == "all":
+        dart.MAX_WAIT = DART_WAIT * 60
     st = open_store()
     meta = Meta(st)
     for s in steps:
@@ -1130,6 +1139,7 @@ def main():
             print(f"!! {s} 실패: {e!r}")
         print(f"   {time.time() - t:.0f}초", flush=True)
         save_meta(meta)                     # 단계마다 진행 상태를 남긴다 (잡이 도중에 끊겨도)
+    print(f"DART: 호출 {dart.CALLS}회 · 못 받은 요청 {dart.FAILS}건 · 끊겨서 쉰 시간 {dart.WAITED // 60}분")      # tools/check_night.py가 읽는다
     meta.set("last_run", now_str())
     save_meta(meta)
 

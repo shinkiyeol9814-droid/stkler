@@ -21,7 +21,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
   GitHub Actions + Pages 구조를 맞췄다. 그 화면은 이 앱 안에 iframe으로 들어온다(아래 '수급·급증').
 
 ```
- 새벽 03:00 KST  nightly.yml ─▶ 네이버(시세·요약재무·월봉·컨센서스) + DART(10년 재무·배당·직원) ─┐
+ 새벽 01:30 KST  nightly.yml ─▶ 네이버(시세·요약재무·월봉·컨센서스) + DART(10년 재무·배당·직원) ─┐
  평일 낮 4회     insight.yml ─▶ DART 공시 + 네이버 리포트·뉴스·업종·지수·경제지표             ─┴▶ 구글시트
                                          (서비스 계정으로 쓰기)                                    ▲
  브라우저 ─ GitHub Pages(docs/) ─ 구글 로그인(spreadsheets.readonly 토큰) ─ Sheets API로 직접 읽기 ─┘
@@ -97,7 +97,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `docs/changelog.json` | 앱의 '버전 이력'(사이드바 위 버전 단추). **아래 '버전 이력 규칙' 참고** |
 | `docs/config.js` | OAuth 클라이언트 ID·시트 ID(공개 값). `?local` 로컬 모드, `?surge=local` |
 | `docs/privacy.html` | 개인정보처리방침 — OAuth 앱 '게시' 상태에 필요(지우지 말 것) |
-| `.github/workflows/nightly.yml` | 매일 03:00 KST 전 단계 + Heartbeat(status.json 커밋) |
+| `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + Heartbeat(status.json 커밋) |
 | `.github/workflows/insight.yml` | 평일 KST 08:30·12:30·16:30·19:30 인사이트 단계 + universe(현재가·등락을 낮에도 갱신) |
 | `.github/workflows/scheduler.yml` | cron-job.org의 `tick`을 받아 KST 시각으로 nightly·insight를 깨운다 |
 
@@ -149,10 +149,14 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 - **DART 한도:** 하루 20,000회. 배치 몫은 `DART_BUDGET`(기본 15,000) — 낮 인사이트(공시 목록 수십 회) 몫을 남긴다.
   status 020이면 `RateLimited` → 그날은 멈추고 다음 날 이어서. 첫 백필은 2~3일 밤에 나뉜다.
 - 두 워크플로는 concurrency 그룹 **`sheet-writer`** 를 공유한다(동시에 시트를 쓰지 않게). 새 워크플로도 같은 그룹을 쓸 것.
-- nightly는 timeout 330분. 사업정보 백필 중엔 4시간쯤(07시 무렵 끝). 평소(백필 뒤)는 15~30분.
+- nightly는 timeout 330분. 사업정보 백필 중엔 4시간쯤(05시 반 무렵 끝). 평소(백필 뒤)는 15~30분.
 - **DART는 동시에 `DART_WORKERS`(기본 8)개씩 부른다.** 첫 백필 실측(2026-12-11): 다중회사 주요계정이 한 번에 평균 **25초**
   (496회에 12,208초). 하나씩 기다리면 210분이 호출 몇백 번에 끝난다. 스레드마다 세션(`dart._session`), 호출 수는 잠금으로 센다.
   너무 늘리면 DART가 IP를 막을 수 있으니 올릴 땐 조금씩.
+- **DART 연결이 끊기면 쉬었다 이어 받는다(2026-12-22).** 03:34부터 1시간쯤 연결이 안 돼 2,400여 건이 버려졌는데 배치는 성공으로 끝났다(원인은 요청 몰림으로 짐작, 확인 못 함).
+  `dart._get`이 1분 600회(`DART_PER_MIN`)로 속도를 묶고, 8건 연달아 실패하면 모두 5분씩 쉬었다 하던 요청부터 다시 보낸다. 합쳐 `DART_WAIT`(75분)까지, 그래도 안 되면
+  `dart.Down`(RateLimited의 한 종류)으로 그 단계를 멈춘다. 쉰 시간은 biz·dart_fq의 시간 몫에서 뺀다(`dart_clock`). 배치 끝의 `DART: 호출 …` 줄을 `check_night.py`가 읽는다.
+  requests 예외 글에는 키가 든 주소가 있으니 그대로 찍지 말고 종류만 남길 것(로그가 공개다).
 - **meta 값은 셀 한도(5만 자)를 넘으면 `key#1`, `key#2` … 여러 줄로 나눠 저장한다(`Meta.PART`).** 2026-12-12 `dart_full_empty`가
   5만 자를 넘어 meta 저장이 터졌고, 그 예외가 main 밖으로 나가 dart_emp~build가 모두 건너뛰어졌다(등락 0%·옛 시세가 남음).
   main의 저장은 `save_meta()`로 감싸 실패해도 다음 단계가 돈다.
@@ -173,11 +177,11 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 ### ⚠️ 시각은 cron-job.org가 정한다 (`scheduler.yml`, 2026-12-11)
 GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST) 새벽 배치가 **아예 발화하지 않았다**
 (자매 프로젝트 Stkapp에서도 7~10시간 지연을 실측). 그래서:
-- cron-job.org 잡 **`stkler_tick`** 하나가 매일 KST 시 {3, 8, 12, 16, 19} × 분 {0, 30}에
+- cron-job.org 잡 **`stkler_tick`** 하나가 매일 KST 시 {1, 3, 8, 12, 16, 19} × 분 {0, 30}에
   `POST https://api.github.com/repos/shinkiyeol9814-droid/stkler/dispatches` 본문 `{"event_type": "tick"}`을 보낸다.
   (Stkapp에서 안 쓰게 된 `run_surge_batch` 잡을 이름·주소를 바꿔 재활용.) 토큰은 fine-grained, Contents: Read and write,
   **cron-job.org에만** 있다 — 리포·시크릿에 넣지 말 것.
-- `scheduler.yml`이 KST 시각을 보고 ±15분 안의 칸만 실행: 매일 03:00 → nightly, 평일 08:30·12:30·16:30·19:30 → insight.
+- `scheduler.yml`이 KST 시각을 보고 ±15분 안의 칸만 실행: 매일 01:30 → nightly(2026-12-22 03:00에서 옮김), 03:00 → nightly 예비(`backup=true` — 도는 중이거나 오늘 돌았으면 건너뜀), 평일 08:30·12:30·16:30·19:30 → insight.
   나머지 tick은 아무것도 안 한다. 시험은 수동 실행 입력 `at`(예: `4 08:30` = 목요일 08:30).
 - 각 워크플로의 `schedule`은 tick이 끊겼을 때를 위한 **예비**로 남겼다. nightly 예비는 그날(KST) 이미 돌았으면
   (`docs/status.json`의 `last_run`) 건너뛴다. insight는 두 번 돌아도 합치기만 하므로 막지 않는다.
