@@ -7,6 +7,7 @@ drop  탭     : SCHEMA에 없고 내용이 빈 탭만 지운다
 check        : 데이터 점검 화면(docs/datacheck.js)과 같은 범위를 읽어 탭별로 들어온 종목 수만 찍는다(공개 로그라 종목·값은 안 찍음)
 probe 초,초  : 그만큼 쉰 뒤 첫 응답까지 걸린 시간(읽기만). 누가 앱을 열어 두면 시트가 깨어 있어 짧게 나온다.
 util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있는데 그 기간 가동률(ut)이 빈 종목 수(읽기만, biz.VER 5 확인용)
+screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
 import re
@@ -152,6 +153,19 @@ def do_util(st):
     print(f"  예: {codes[:30]}")
 
 
+
+def do_screen(st):
+    from stkler.screen import COLS
+    vals = st._ws["screen"].get_all_values(value_render_option=RAW)
+    hdr, rows = vals[0], [r for r in vals[1:] if any(r)]
+    print(f"screen {len(rows):,}종목 · 열 {len(hdr)} · 머리 줄이 COLS와 {'같음' if hdr == COLS else '다름'}")
+    for i, k in enumerate(hdr):
+        v = [r[i] for r in rows if i < len(r) and r[i] not in ("", None)]
+        x = sorted(n for n in v if isinstance(n, (int, float)))
+        q = lambda p: f"{x[min(len(x) - 1, int(len(x) * p))]:,.2f}"
+        print(f"  {k:12}{len(v):6,}" + (f"   {q(0)} | {q(.05)} | {q(.5)} | {q(.95)} | {q(1)}" if x else ""))
+
+
 def main():
     mode, arg = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
     st = SheetStore()
@@ -168,6 +182,9 @@ def main():
         return
     if mode == "check":
         do_check(st)
+        return
+    if mode == "screen":
+        do_screen(st)
         return
     if mode == "util":
         do_util(st)

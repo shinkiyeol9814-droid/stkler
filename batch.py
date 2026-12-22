@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from stkler import biz, dart, insight, naver, trade
 from stkler.build import build_all
+from stkler.screen import streak
 from stkler.store import Meta, open_store
 
 KST = timezone(timedelta(hours=9))
@@ -658,7 +659,8 @@ FLOW_DAYS = 120
 
 def step_flow(st, meta, codes):
     """네이버 종목별 투자자 동향(일별) 최근 FLOW_DAYS거래일 → flow_s (code, updated, json).
-    json {d:[[YYMMDD, 외국인, 기관, 개인(억원 · 순매수 주수 × 그날 종가), 종가, 외국인 보유율%]]}. 매일 통째로 다시 받는다."""
+    json {d:[[YYMMDD, 외국인, 기관, 개인(억원 · 순매수 주수 × 그날 종가), 종가, 외국인 보유율%]], s:[외국인, 기관 연속 순매수 일수]}.
+    s는 주식 수로 센다 — 억원으로 반올림하면 작은 종목의 순매수가 0이 돼 연속이 끊긴다. 매일 통째로 다시 받는다."""
     uni = load_universe(st, codes)
     t = time.time()
     got = naver.pmap(lambda c: naver.investor_trend(c, FLOW_DAYS), [u["code"] for u in uni], workers=8)
@@ -668,7 +670,8 @@ def step_flow(st, meta, codes):
             continue
         e = lambda q, px: None if q is None or not px else round(q * px / 1e8, 1)
         rows.append({"code": u["code"], "updated": now_str(), "json": json.dumps({"d": [
-            [r[0][2:], e(r[1], r[4]), e(r[2], r[4]), e(r[3], r[4]), r[4], r[5]] for r in d]}, separators=(",", ":"))})
+            [r[0][2:], e(r[1], r[4]), e(r[2], r[4]), e(r[3], r[4]), r[4], r[5]] for r in d],
+            "s": [streak([r[1] for r in d]), streak([r[2] for r in d])]}, separators=(",", ":"))})
     if codes:
         st.upsert("flow_s", rows)
     else:

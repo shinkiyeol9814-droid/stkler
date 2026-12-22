@@ -202,6 +202,22 @@ def build_one(code, uni, snap, info, fin, dq, dy, dv, px, ch, emp=(), xp=None, s
     return obj, s
 
 
+def side_data(st, codes=None):
+    """스크리너에만 쓰는 값 — 종목별 JSON 탭에서 필요한 것만 뽑는다. {코드: {bl, fd, fs}}
+    biz는 한 줄이 수만 자라 통째로 들고 있지 않게 나눠 읽는다(scan). 못 읽어도 나머지 지표는 만든다."""
+    out = defaultdict(dict)
+    for tab, pick in (("biz", lambda o: {"bl": o.get("bl")}), ("flow_s", lambda o: {"fd": (o.get("d") or [])[-60:], "fs": o.get("s")})):
+        try:
+            for r in (st.read_where(tab, codes) if codes else st.scan(tab)):
+                try:
+                    out[str(r["code"]).zfill(6)].update(pick(json.loads(r["json"])))
+                except (ValueError, TypeError, KeyError):
+                    continue
+        except Exception as e:
+            print(f"!! build: {tab} 못 읽음 — 스크리너의 그 지표가 빈다: {e!r}")
+    return out
+
+
 def build_all(st, codes=None, cache=None, fresh=()):
     """codes가 있으면 그 종목만 만들어 company·screen의 해당 줄만 바꾼다.
     cache(dict)를 주면 fresh에 없는 탭은 한 번 읽은 것을 다시 쓴다 — 배치 도중 여러 번 부를 때 시트 읽기를 줄인다."""
@@ -222,6 +238,7 @@ def build_all(st, codes=None, cache=None, fresh=()):
     sector = {r["code"]: r["sector"] for r in read("industry")}
     ex, fx = export_index(read("export"), read("market"))
     targets = [c for c in uni if not codes or c in codes]
+    side = side_data(st, codes)
     rows, srows, sig = [], [], []
     today = datetime.now(KST).strftime("%Y-%m-%d")
     for c in targets:
@@ -231,7 +248,7 @@ def build_all(st, codes=None, cache=None, fresh=()):
                             tg.get(c, []))
         rows.append({"code": c, "updated": datetime.now(KST).strftime("%Y-%m-%d"), "json": js})
         try:
-            sr = screen.row(obj, [{k: f(v) if k != "code" else v for k, v in r.items()} for r in emp.get(c, [])])
+            sr = screen.row(obj, [{k: f(v) if k != "code" else v for k, v in r.items()} for r in emp.get(c, [])], side.get(c))
             sr["sector"] = sector.get(c)
             srows.append(sr)
             sig += [{"date": today, "code": c, "name": obj.get("name"), **x} for x in signals(obj, sr)]

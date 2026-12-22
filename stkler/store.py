@@ -159,6 +159,9 @@ class LocalStore:
     def read_cols(self, tab, n):
         return [{k: r.get(k) for k in SCHEMA[tab][:n]} for r in self.read(tab)]
 
+    def scan(self, tab, step=200):
+        yield from self.read(tab)
+
     def read_where(self, tab, keys, key="code"):
         keys = {str(k) for k in keys}
         return [r for r in self.read(tab) if str(r.get(key)) in keys]
@@ -292,6 +295,16 @@ class SheetStore:
             return []
         hdr = vals[0]
         return [dict(zip(hdr, r)) for r in vals[1:] if any(r)]
+
+    def scan(self, tab, step=200):
+        """탭 전체를 step줄씩 나눠 읽는다 — 한 줄이 수만 자인 JSON 탭(biz·flow_s)을 한 번에 받지 않게."""
+        assert tab not in PACKED
+        w = self.ws(tab)
+        hdr, last = SCHEMA[tab], _col(len(SCHEMA[tab]))
+        for i in range(2, w.row_count + 1, step):
+            for r in w.get(f"A{i}:{last}{min(i + step - 1, w.row_count)}"):
+                if any(r):
+                    yield dict(zip(hdr, r))
 
     def read_where(self, tab, keys, key="code"):
         """key(A열)가 keys에 든 줄만 읽는다."""

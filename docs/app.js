@@ -280,7 +280,7 @@
     if (action === "screen") {             // 스크리너 지표 표 — 세션 동안 한 번만 읽는다
       if (!state.screen) {
         state.screen = await copyFirst("screen", async (quiet) => {
-          const [h, ...rows] = await sheets("screen!A:CZ", quiet);
+          const [h, ...rows] = await sheets("screen!A:EZ", quiet);
           return (rows || []).map((r) => Object.fromEntries(h.map((k, i) => [k, k === "code" ? pad(r[i]) : r[i] === "" ? null : r[i]])));
         }, (v) => { state.screen = v; });
       }

@@ -3,7 +3,8 @@
 (() => {
   "use strict";
 
-  // 단위: eok(억원) won(원) pct(%) x(배) n(숫자) cnt(명·회) man(만원)
+  // 단위: eok(억원) won(원) pct(%) pct2(%, 둘째 자리) x(배) n(숫자) cnt(명·회·일) man(만원) day(연속일, +매수 −매도)
+  //       cat(고르기, 값 하나) tags(고르기, 값 여러 개를 '|'로 이음)
   // presets: [표시, min, max] — null은 제한 없음
   const P = {
     cap: [["1,000억 이상", 1000, null], ["1조 이상", 10000, null], ["10조 이상", 100000, null], ["1,000억 미만", null, 1000]],
@@ -24,6 +25,9 @@
     salary: [["5천만원 이상", 5000, null], ["8천만원 이상", 8000, null], ["1억 이상", 10000, null]],
     years: [["3년 이상", 3, null], ["5년 이상", 5, null], ["10년 이상", 10, null]],
     yes: [["있음", 1, null], ["없음", null, 0]],
+    days: [["30일 이하", null, 30], ["60일 이하", null, 60], ["120일 이상", 120, null]],
+    streak: [["3일 이상 순매수", 3, null], ["5일 이상 순매수", 5, null], ["10일 이상 순매수", 10, null], ["5일 이상 순매도", null, -5]],
+    flow: [["0.5% 이상", 0.5, null], ["1% 이상", 1, null], ["3% 이상", 3, null], ["-1% 이하", null, -1]],
   };
 
   const M = [
@@ -38,6 +42,11 @@
     ["rev_per_emp", "사업정보", "직원생산성", "1인당 매출액", "eok", [["5억 이상", 5, null], ["10억 이상", 10, null]]],
     ["op_per_emp", "사업정보", "직원생산성", "1인당 영업이익", "eok", [["0.5억 이상", 0.5, null], ["1억 이상", 1, null]]],
     ["execs", "사업정보", "임원정보", "전체 임원수", "cnt", [["10명 이상", 10, null], ["30명 이상", 30, null]]],
+    ["exec_avg", "사업정보", "임원정보", "임원 평균보수", "man", [["1억 이상", 10000, null], ["5억 이상", 50000, null]]],
+    ["bl", "사업정보", "수주", "수주잔고", "eok", P.cap],
+    ["bl_g", "사업정보", "수주", "수주잔고 증가율(1년)", "pct", P.growth],
+    ["bl_r", "사업정보", "수주", "매출액 대비 수주잔고", "pct", [["50% 이상", 50, null], ["100% 이상", 100, null], ["200% 이상", 200, null]]],
+    ["exp", "사업정보", "수출", "관련 수출품목", "tags", []],
     // 재무정보 (TTM 또는 최근 분기말, 현금흐름은 최근 사업연도)
     ["rev", "재무정보", "손익계산서", "매출액(TTM)", "eok", [["1,000억 이상", 1000, null], ["1조 이상", 10000, null], ["10조 이상", 100000, null]]],
     ["gp", "재무정보", "손익계산서", "매출총이익(연간)", "eok", P.eokBig],
@@ -48,12 +57,17 @@
     ["liab", "재무정보", "재무상태표", "부채총계", "eok", P.cap],
     ["netcash", "재무정보", "재무상태표", "현금 − 부채총계", "eok", [["0 이상(순현금)", 0, null]]],
     ["netcash_r", "재무정보", "재무상태표", "시총 대비 (현금 − 부채)", "pct", [["0% 이상", 0, null], ["30% 이상", 30, null], ["100% 이상", 100, null]]],
+    ["ppe_r", "재무정보", "재무상태표", "유형자산 비중", "pct", [["20% 이하", null, 20], ["40% 이상", 40, null]]],
+    ["intang_r", "재무정보", "재무상태표", "무형자산 비중", "pct", [["5% 이하", null, 5], ["20% 이상", 20, null]]],
     ["cfo", "재무정보", "현금흐름표", "영업현금흐름", "eok", P.eokBig],
     ["capex", "재무정보", "현금흐름표", "자본지출(CAPEX)", "eok", [["100억 이상", 100, null], ["1,000억 이상", 1000, null]]],
     ["fcf", "재무정보", "현금흐름표", "잉여현금흐름(FCF)", "eok", P.eokBig],
     ["capex_r", "재무정보", "현금흐름표", "매출액 대비 CAPEX", "pct", [["5% 이하", null, 5], ["10% 이상", 10, null], ["20% 이상", 20, null]]],
+    ["capex_g", "재무정보", "현금흐름표", "CAPEX 증가율", "pct", P.growth],
     // 펀더멘탈
     ["roe", "펀더멘탈", "수익성", "ROE", "pct", P.roe],
+    ["roe_c", "펀더멘탈", "수익성", "지배주주 ROE(연간)", "pct", P.roe],
+    ["roic", "펀더멘탈", "수익성", "ROIC(연간)", "pct", P.roe],
     ["roa", "펀더멘탈", "수익성", "ROA", "pct", [["5% 이상", 5, null], ["10% 이상", 10, null]]],
     ["gpa", "펀더멘탈", "수익성", "GP/A", "pct", [["20% 이상", 20, null], ["30% 이상", 30, null]]],
     ["gpm", "펀더멘탈", "수익성", "매출총이익률", "pct", P.margin],
@@ -66,8 +80,16 @@
     ["op_g", "펀더멘탈", "성장성", "영업이익 성장률", "pct", P.growth],
     ["np_g", "펀더멘탈", "성장성", "순이익 성장률", "pct", P.growth],
     ["eq_g", "펀더멘탈", "성장성", "자본 성장률", "pct", P.growth],
+    ["inv_g", "펀더멘탈", "성장성", "재고자산 증가율", "pct", P.growth],
+    ["recv_g", "펀더멘탈", "성장성", "매출채권 증가율", "pct", P.growth],
+    ["pay_g", "펀더멘탈", "성장성", "매입채무 증가율", "pct", P.growth],
     ["debt_r", "펀더멘탈", "안정성", "부채비율", "pct", P.debt],
     ["cur_r", "펀더멘탈", "안정성", "유동비율", "pct", [["100% 이상", 100, null], ["150% 이상", 150, null], ["200% 이상", 200, null]]],
+    ["at", "펀더멘탈", "효율성", "총자산회전율(회)", "x", [["0.5회 이상", 0.5, null], ["1회 이상", 1, null]]],
+    ["inv_d", "펀더멘탈", "효율성", "재고자산 회전일수", "cnt", P.days],
+    ["recv_d", "펀더멘탈", "효율성", "매출채권 회전일수", "cnt", P.days],
+    ["ccc", "펀더멘탈", "효율성", "현금 회전일수", "cnt", [["0일 이하", null, 0], ["60일 이하", null, 60], ["180일 이상", 180, null]]],
+    ["ccr", "펀더멘탈", "효율성", "현금전환비율(CCR)", "pct", [["80% 이상", 80, null], ["100% 이상", 100, null], ["50% 이하", null, 50]]],
     // 밸류에이션
     ["per", "밸류에이션", "밸류지표", "PER", "x", P.per],
     ["pbr", "밸류에이션", "밸류지표", "PBR", "x", P.pbr],
@@ -82,8 +104,12 @@
     ["payout", "주주환원", "배당현황", "배당성향", "pct", [["20% 이상", 20, null], ["40% 이상", 40, null], ["100% 이상", 100, null]]],
     ["dps_g", "주주환원", "배당현황", "주당배당금 증가율", "pct", P.growth],
     ["div_years", "주주환원", "배당현황", "연속 배당 연수", "cnt", P.years],
+    ["divt_g", "주주환원", "배당현황", "배당금 총액 증가율", "pct", P.growth],
+    ["fcf_payout", "주주환원", "배당현황", "FCF 배당성향", "pct", [["50% 이하", null, 50], ["100% 이하", null, 100], ["100% 이상", 100, null]]],
     ["treasury_r", "주주환원", "자사주현황", "자사주 보유 비율", "pct", [["1% 이상", 1, null], ["5% 이상", 5, null], ["10% 이상", 10, null]]],
     ["buyback", "주주환원", "자사주현황", "최근 연도 자사주 취득", "yn", P.yes],
+    ["burn_n", "주주환원", "자사주현황", "자사주를 소각한 해", "cnt", [["1번 이상", 1, null], ["2번 이상", 2, null], ["3번 이상", 3, null]]],
+    ["burn_r", "주주환원", "자사주현황", "최근 연도 소각 비율", "pct", [["있음", 0.01, null], ["1% 이상", 1, null], ["3% 이상", 3, null]]],
     // 주식정보
     ["price", "주식정보", "주가", "주가", "won", P.price],
     ["chg", "주식정보", "주가", "주가변동률(1일)", "pct", [["+5% 이상", 5, null], ["+10% 이상", 10, null], ["-5% 이하", null, -5]]],
@@ -96,12 +122,46 @@
     ["lo52_gap", "주식정보", "주가", "52주 신저가 대비", "pct", [["+5% 이내", null, 5], ["+50% 이상", 50, null]]],
     ["foreign_rate", "주식정보", "주주정보", "외국인 지분율", "pct", [["10% 이상", 10, null], ["30% 이상", 30, null]]],
     ["float_r", "주식정보", "주주정보", "유통주식 비율", "pct", [["50% 이상", 50, null], ["30% 이하", null, 30]]],
+    ["major_r", "주식정보", "주주정보", "대주주 지분율", "pct", [["30% 이상", 30, null], ["50% 이상", 50, null], ["20% 이하", null, 20]]],
+    ["mr_n", "주식정보", "주주정보", "소액주주 수", "cnt", [["1만명 이하", null, 10000], ["10만명 이상", 100000, null]]],
+    ["mr_r", "주식정보", "주주정보", "소액주주 지분율", "pct", [["30% 이하", null, 30], ["60% 이상", 60, null]]],
+    ["fr_days", "주식정보", "수급", "외국인 연속 순매수", "day", P.streak],
+    ["in_days", "주식정보", "수급", "기관 연속 순매수", "day", P.streak],
+    ["fr_20", "주식정보", "수급", "외국인 20일 순매수(시총 대비)", "pct2", P.flow],
+    ["in_20", "주식정보", "수급", "기관 20일 순매수(시총 대비)", "pct2", P.flow],
     // 컨센서스
     ["target", "컨센서스", "목표주가", "목표주가", "won", []],
     ["upside", "컨센서스", "목표주가", "목표주가 수익률", "pct", P.upside],
     ["recomm", "컨센서스", "목표주가", "투자의견(5=강력매수)", "n", [["4 이상(매수)", 4, null]]],
+    ["rep_n", "컨센서스", "리포트", "목표주가 리포트 수(90일)", "cnt", [["1건 이상", 1, null], ["5건 이상", 5, null], ["10건 이상", 10, null]]],
+    ["brk_n", "컨센서스", "리포트", "커버 증권사 수(1년)", "cnt", [["1곳 이상", 1, null], ["5곳 이상", 5, null], ["10곳 이상", 10, null]]],
     ["feps_g", "컨센서스", "예상실적", "예상 EPS 증가율", "pct", P.growth],
+    ["erev_g", "컨센서스", "예상실적", "예상 매출액 증가율(올해)", "pct", P.growth],
+    ["eop_g", "컨센서스", "예상실적", "예상 영업이익 증가율(올해)", "pct", P.growth],
+    ["enp_g", "컨센서스", "예상실적", "예상 지배순이익 증가율(올해)", "pct", P.growth],
   ].map(([k, cat, grp, name, unit, presets]) => ({ k, cat, grp, name, unit, presets }));
+  // 지표마다 따로 알려 줄 것(필터 창 아래 설명). 없으면 분류 설명을 쓴다
+  const TIP = {
+    bl: "정기보고서 '수주상황' 표의 최근 기말 잔고입니다. 수주를 공시하지 않는 업종은 값이 없습니다.",
+    bl_g: "1년 전 같은 시점 보고서의 잔고와 비교합니다.",
+    bl_r: "최근 수주잔고 ÷ 최근 4개 분기 매출액.",
+    exp: "관세청 품목 통계와 이어 둔 품목입니다. 국가 전체 통계이고 회사 실적이 아닙니다.",
+    exec_avg: "사업보고서의 이사·감사 1인 평균 보수(최근 사업연도).",
+    roic: "영업이익 × (1 − 세율) ÷ (자본 + 차입금 − 현금·단기금융자산). 최근 사업연도 기준.",
+    ccc: "재고 + 매출채권 − 매입채무 회전일수. 짧을수록 돈이 빨리 돌아옵니다.",
+    ccr: "영업현금흐름 ÷ 순이익. 100%보다 크면 이익이 현금으로 들어온 것입니다.",
+    fcf_payout: "배당금 ÷ 잉여현금흐름. 잉여현금흐름이 0보다 큰 회사만 값이 있습니다.",
+    burn_n: "사업보고서로 모은 최근 몇 해 중 자사주를 소각한 해의 수입니다. 지난 해 자료는 아직 채우는 중이라 적게 나올 수 있습니다.",
+    burn_r: "최근 사업연도에 소각한 주식 ÷ 발행주식수.",
+    major_r: "최대주주와 특수관계인을 합친 지분율(사업보고서).",
+    mr_n: "사업보고서의 소액주주 현황(최근 사업연도).", mr_r: "사업보고서의 소액주주 현황(최근 사업연도).",
+    rep_n: "최근 90일 동안 나온 증권사 기업 리포트 수.", brk_n: "최근 1년 동안 리포트를 낸 증권사 수.",
+    ...Object.fromEntries(["fr_days", "in_days"].map((k) => [k, "마지막 거래일부터 거꾸로 이어진 날 수입니다. 순매도가 이어지면 음수입니다. 새벽 배치에서 갱신합니다."])),
+    ...Object.fromEntries(["fr_20", "in_20"].map((k) => [k, "최근 20거래일 순매수 금액(순매수 주식 수 × 그날 종가) ÷ 시가총액."])),
+    ...Object.fromEntries(["erev_g", "eop_g", "enp_g"].map((k) => [k, "올해 컨센서스를 지난해 실적과 비교합니다. 지난해가 적자면 값이 없습니다."])),
+    ...Object.fromEntries(["roe_c", "inv_g", "recv_g", "pay_g", "at", "inv_d", "recv_d", "ppe_r", "intang_r", "capex_g", "divt_g"].map((k) => [k, "최근 사업연도 기준입니다."])),
+  };
+  const PICK = new Set(["cat", "tags"]);
   const BY = Object.fromEntries(M.map((m) => [m.k, m]));
   const CATS = ["기본정보", "사업정보", "재무정보", "펀더멘탈", "밸류에이션", "주주환원", "주식정보", "컨센서스"];
 
@@ -112,6 +172,8 @@
     "실적 성장": [{ k: "rev_g", min: 20 }, { k: "op_g", min: 30 }, { k: "opm", min: 10 }],
     "순현금 저PBR": [{ k: "netcash_r", min: 30 }, { k: "pbr", min: 0, max: 1 }],
     "신고가 근처": [{ k: "hi52_gap", min: -5 }, { k: "mktcap", min: 3000 }],
+    "수주 늘어난 기업": [{ k: "bl_g", min: 20 }, { k: "bl_r", min: 100 }],
+    "외국인·기관 함께 매수": [{ k: "fr_days", min: 3 }, { k: "in_days", min: 3 }, { k: "mktcap", min: 1000 }],
     "목표가 괴리": [{ k: "upside", min: 50 }, { k: "recomm", min: 4 }],
   };
 
@@ -124,6 +186,8 @@
         case "eok": return fmt.eok(v);
         case "won": return fmt.n(v);
         case "pct": return fmt.n(v, 1) + "%";
+        case "pct2": return fmt.n(v, 2) + "%";
+        case "day": return (v > 0 ? "+" : "") + fmt.n(v) + "일";
         case "x": return fmt.n(v, 2);
         case "man": return fmt.n(v) + "만";
         case "cnt": return fmt.n(v);
@@ -188,7 +252,7 @@
       let out = rows.filter((r) => (!st.market || r.market === st.market) && fs.every((f) => {
         const v = r[f.k];
         if (v == null || v === "") return false;
-        if (f.in) return f.in.includes(v);
+        if (f.in) return BY[f.k].unit === "tags" ? String(v).split("|").some((x) => f.in.includes(x)) : f.in.includes(v);
         return (f.min == null || v >= f.min) && (f.max == null || v <= f.max);
       }));
       const { k, d } = st.sort;
@@ -210,7 +274,7 @@
       $("#scr-n").textContent = `${fmt.n(out.length)}개 기업`;
       $("#scr-note").textContent = st.filters.length ? " · 값이 없는 종목은 조건에서 빠집니다" : "";
       const cols = [...new Set([...st.filters.map((f) => f.k).filter((k) => k !== "mktcap"), ...st.cols])].filter((k) => BY[k]);
-      const cell = (k, r) => (BY[k].unit === "cat" ? esc(r[k] || "-") : F(BY[k], r[k]));
+      const cell = (k, r) => (PICK.has(BY[k].unit) ? esc(String(r[k] || "-").replace(/\|/g, ", ")) : F(BY[k], r[k]));
       const th = (k, label, cls = "") => `<th data-sort="${k}" class="${cls} ${st.sort.k === k ? "on" : ""}">${esc(label)}${st.sort.k === k ? (st.sort.d < 0 ? " ▼" : " ▲") : ""}</th>`;
       $("#scr-th").innerHTML = `<tr><th class="idx">#</th>${th("name", "기업명", "l")}${th("price", "현재가")}${th("chg", "등락")}${th("mktcap", "시가총액")}
         ${cols.map((k) => th(k, BY[k].name)).join("")}</tr>`;
@@ -243,17 +307,18 @@
             <div class="pcats">${CATS.map((c) => `<button data-cat="${c}" class="${!q && c === cat ? "on" : ""}">${c}</button>`).join("")}</div>
             <div class="plist">${groups.map((g) => `<div class="pgrp">${esc(g)}</div>${list.filter((x) => x.grp === g).map((x) =>
               `<button data-pick="${x.k}" class="${x.k === sel ? "on" : ""}">${esc(x.name)}${st.filters.some((f) => f.k === x.k) ? ' <span class="dot"></span>' : ""}</button>`).join("")}`).join("")}</div>
-            <div class="pcond">${m && m.unit === "cat" ? `
+            <div class="pcond">${m && PICK.has(m.unit) ? `
               <div class="pc-title">${esc(m.name)}</div>
-              <div class="catpick">${[...new Set(rows.map((r) => r[m.k]).filter(Boolean))].sort().map((v) =>
+              <div class="catpick">${[...new Set(rows.flatMap((r) => (m.unit === "tags" ? String(r[m.k] || "").split("|") : [r[m.k]])).filter(Boolean))].sort().map((v) =>
                 `<label><input type="checkbox" value="${esc(v)}" ${(cur.in || []).includes(v) ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div>
               <div class="pc-act"><button class="btn" data-apply>적용</button>
-                ${st.filters.some((f) => f.k === sel) ? `<button class="btn ghost" data-remove>필터 빼기</button>` : ""}</div>` : m ? `
+                ${st.filters.some((f) => f.k === sel) ? `<button class="btn ghost" data-remove>필터 빼기</button>` : ""}</div>
+              <p class="muted small">${hint(m)}</p>` : m ? `
               <div class="pc-title">${esc(m.name)}</div>
               <div class="presets">${m.presets.map(([l, a, b], i) => `<button data-pre="${i}" class="${cur.min === (a ?? undefined) && cur.max === (b ?? undefined) ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
               <div class="range"><input id="p-min" type="number" step="any" placeholder="최소" value="${cur.min ?? ""}"> ~
                 <input id="p-max" type="number" step="any" placeholder="최대" value="${cur.max ?? ""}">
-                <span class="muted small">${{ eok: "억원", won: "원", pct: "%", x: "배", man: "만원", cnt: "", yn: "1=예", n: "" }[m.unit]}</span></div>
+                <span class="muted small">${{ eok: "억원", won: "원", pct: "%", pct2: "%", day: "일", x: "배", man: "만원", cnt: "", yn: "1=예", n: "" }[m.unit]}</span></div>
               <div class="pc-act"><button class="btn" data-apply>적용</button>
                 ${st.filters.some((f) => f.k === sel) ? `<button class="btn ghost" data-remove>필터 빼기</button>` : ""}</div>
               <p class="muted small">${hint(m)}</p>` : `<p class="muted">왼쪽에서 지표를 고르세요.</p>`}</div>
@@ -261,7 +326,7 @@
         const qi = p.querySelector("#p-q");
         qi.oninput = () => { q = qi.value.trim(); draw(); const n = p.querySelector("#p-q"); n.focus(); n.setSelectionRange(q.length, q.length); };
       };
-      const hint = (m) => ({
+      const hint = (m) => TIP[m.k] || ({
         재무정보: "손익은 최근 4개 분기 합(TTM), 재무상태는 최근 분기말, 현금흐름은 최근 사업연도 기준입니다.",
         펀더멘탈: "성장률은 TTM을 1년 전 TTM과 비교합니다.",
         사업정보: "DART 사업보고서 직원·임원 현황(최근 사업연도) 기준입니다.",
@@ -278,7 +343,7 @@
           p.querySelectorAll("[data-pre]").forEach((x) => x.classList.toggle("on", x === t));
           return;
         }
-        if (t.dataset.apply != null && BY[sel].unit === "cat") {
+        if (t.dataset.apply != null && PICK.has(BY[sel].unit)) {
           const vals = [...p.querySelectorAll(".catpick input:checked")].map((i) => i.value);
           st.filters = st.filters.filter((x) => x.k !== sel);
           if (vals.length) st.filters.unshift({ k: sel, in: vals });
