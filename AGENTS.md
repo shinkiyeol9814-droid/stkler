@@ -320,6 +320,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   사본이 없는 첫 읽기는 시트 칸 수를 줄여 4~5초가 됐다(아래 '데이터 규칙'). company 등 JSON 꼴을 바꿀 땐 옛 사본이 잠깐 그려질 수 있음을 생각할 것.
 - **차트는 `EC.init`으로 만든다**(app.js, 별도 화면은 `ctx.echarts`가 이것): `legend.top: 0`이면 범례를 차트 밖 HTML(`.lgd`)로 그려 겹치지 않게 하고,
   ResizeObserver로 폭 변화에 맞춘다. 좁은 화면 규칙은 style.css 맨 끝 블록(860px) — 새 격자는 `minmax(min(Npx, 100%), 1fr)`로.
+  가로축에 적을 기간은 `EC`의 `axisStep`이 고른다(v1.35): 최신 기간(추정 (E)이 있으면 마지막 실적)부터 거꾸로, 분기는 한 분기 걸러 — 차트마다 `interval`·`hideOverlap`을 따로 적지 말 것.
 - **진행률·행 지도(v1.21):** `sheets()`는 본문을 조각마다 세며 읽어(`readCounted`) 위쪽 `#netbar`와 화면의 모든 `.loading`에 막대·%를 붙인다.
   분모는 지난번 크기(localStorage `stk:sz`, 키 = 탭!열 꼴), 처음엔 `NET_GUESS`. 종목별 탭(company·own·flow_s·biz)의 코드→행 지도는
   localStorage `stk:rows:{탭}`(3일)에 두고 `A{행}:{열}{행}`을 읽어 A열이 그 종목인지 확인한다 — 다르면 지도를 새로 받는다(`rowCell`).

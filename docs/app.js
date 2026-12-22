@@ -591,9 +591,9 @@
     state.charts.push(chart);
   }
 
-  /** 차트 만들기 — echarts.init과 쓰는 법이 같다. 세 가지를 한곳에서 챙긴다:
+  /** 차트 만들기 — echarts.init과 쓰는 법이 같다. 네 가지를 한곳에서 챙긴다:
    *  1) 위쪽 범례(legend.top 0)를 HTML로 바꿔 차트 위에 둔다 — 이름이 길거나 화면이 좁아 여러 줄이 돼도 그림·축과 겹치지 않는다(누르면 계열 끄기).
-   *  2) 카드 폭이 바뀌면(회전·창 크기·메뉴) 스스로 다시 맞춘다.  3) 말풍선이 화면 밖으로 나가지 않는다. */
+   *  2) 카드 폭이 바뀌면(회전·창 크기·메뉴) 스스로 다시 맞춘다.  3) 말풍선이 화면 밖으로 나가지 않는다.  4) 가로축은 최근 기간부터 거꾸로 같은 간격으로 적는다(axisStep). */
   /** 좁은 화면에선 탭이 한 줄로 밀린다 — 고른 탭이 보이게 */
   function showOnTab() {
     document.querySelectorAll("#view .tabs .on, #view .subtabs .on").forEach((a) => {
@@ -602,19 +602,43 @@
     });
   }
 
+  /** 가로축에 적을 기간 고르기 — 가장 최근 기간은 늘 적고, 거기서부터 거꾸로 같은 간격으로 건너뛴다.
+   *  분기는 한 분기 걸러(26.09 · 26.03 · 25.09 …), 자리가 모자라면 간격을 더 벌린다. 추정(E)이 붙은 차트는 마지막 실적이 기준. */
+  function axisStep(labels, plot) {
+    const ym = labels.map((s) => { const m = /^(\d\d)\.(\d\d)(\(E\))?$/.exec(s); return m && +m[2] >= 1 && +m[2] <= 12 ? +m[1] * 12 + +m[2] : null; });
+    const gaps = ym.slice(1).map((v, i) => (v != null && ym[i] != null ? v - ym[i] : 0));
+    const mostly = (n) => gaps.length > 0 && gaps.filter((x) => x === n).length * 2 > gaps.length;
+    const steps = mostly(3) ? [2, 4, 8, 12, 16, 20] : mostly(1) ? [1, 2, 3, 6, 12, 24, 36, 60] : [1, 2, 3, 4, 5, 10, 20, 50, 100, 250, 500, 1000];
+    const need = Math.max(...labels.map((s) => [...s].reduce((a, ch) => a + (ch > "\u00ff" ? 11 : ch === "." ? 3.2 : 6.6), 0))) + 6;       // 글자 폭 + 틈(px)
+    const slot = Math.max(80, plot) / labels.length;       // 한 칸의 폭
+    const step = steps.find((x) => x * slot >= need) || steps[steps.length - 1];
+    let last = labels.length - 1;
+    while (last > 0 && labels[last].includes("(E)")) last--;
+    if (labels[last].includes("(E)")) last = labels.length - 1;
+    const unit = mostly(3) ? 3 : mostly(1) ? 1 : 0;                       // 빠진 분기·달이 있어도 간격이 어긋나지 않게 달 수로 센다
+    return (i) => (unit && ym[i] != null && ym[last] != null ? (ym[i] - ym[last]) % (step * unit) : (i - last) % step) === 0;
+  }
+
   const EC = {
     init(box, theme, opts) {
       const chart = echarts.init(box, theme, opts);
       const set = chart.setOption.bind(chart);
-      let lg = null;
+      let lg = null, cats = null, pad = 70;                // pad: 세로축 글자가 차지하는 폭(어림)
+      const ticks = () => ({ interval: axisStep(cats, chart.getWidth() - pad), hideOverlap: false });
       const fit = () => {                        // 범례가 차지한 만큼 차트 높이를 줄여 카드 크기를 비슷하게 유지
         if (!box.isConnected) return;
         box.style.height = "";
         if (lg) box.style.height = `${Math.max(190, box.clientHeight - lg.offsetHeight)}px`;
         chart.resize();
+        if (cats) set({ xAxis: { axisLabel: ticks() } });      // 폭이 바뀌면 간격도 다시
       };
       chart.setOption = (opt, ...a) => {
         if (opt.tooltip) opt.tooltip.confine = true;
+        if (opt.xAxis?.type === "category" && opt.xAxis.data?.length) {
+          cats = opt.xAxis.data.map(String);
+          pad = Array.isArray(opt.yAxis) && opt.yAxis.length > 1 ? 110 : 70;
+          opt.xAxis.axisLabel = { ...opt.xAxis.axisLabel, ...ticks() };
+        }
         if (opt.legend?.top === 0 && Array.isArray(opt.series)) {
           const ser = opt.series.filter((x) => x.name), two = ser.some((x) => x.yAxisIndex === 1);
           const side = (x) => (two ? ` (${x.yAxisIndex === 1 ? "우" : "좌"})` : "");
@@ -734,7 +758,7 @@
       },
       xAxis: {
         type: "category", data: data.map((r) => r.label), axisTick: { show: false },
-        axisLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11, hideOverlap: true, showMaxLabel: true },      // 가장 최근 기간은 늘 적는다
+        axisLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11 },      // 적을 기간은 EC(axisStep)가 고른다
       },
       yAxis: two ? ax.map((a, i) => ({ type: "value", position: i ? "right" : "left", ...a, splitLine: { show: !i, lineStyle: { color: c.line } },
         axisLabel: { color: c.muted, fontSize: 11, formatter: (v) => (i ? fR : f)(v) } })) : {

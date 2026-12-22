@@ -243,7 +243,7 @@
         const o = {
           animation: false, grid: { left: 8, right: 8, top: 10, bottom: 8, containLabel: true }, legend: { top: 0 },
           tooltip: { trigger: "axis", backgroundColor: c.surface2, borderColor: c.line, textStyle: { color: c.text, fontSize: 12 } },
-          xAxis: { type: "category", data: xs.map((r) => ymd(r.date)), axisLabel: { color: c.muted, fontSize: 10, hideOverlap: true, showMaxLabel: true }, axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false } },
+          xAxis: { type: "category", data: xs.map((r) => ymd(r.date)), axisLabel: { color: c.muted, fontSize: 10 }, axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false } },
           yAxis: [ax({ min: 0, max: 100, interval: 25 }), ax({ position: "right", scale: true, splitLine: { show: false } })],
           series: [line("시장심리", "fg", c.accent, 0, { markLine: { silent: true, symbol: "none", lineStyle: { color: c.muted, type: "dashed" }, label: { show: false }, data: [{ yAxis: 25 }, { yAxis: 50 }, { yAxis: 75 }] } }),
             line("코스피", "kospi", c.s1, 1)],
