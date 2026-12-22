@@ -7,6 +7,7 @@ drop  탭     : SCHEMA에 없고 내용이 빈 탭만 지운다
 check        : 데이터 점검 화면(docs/datacheck.js)과 같은 범위를 읽어 탭별로 들어온 종목 수만 찍는다(공개 로그라 종목·값은 안 찍음)
 probe 초,초  : 그만큼 쉰 뒤 첫 응답까지 걸린 시간(읽기만). 누가 앱을 열어 두면 시트가 깨어 있어 짧게 나온다.
 util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있는데 그 기간 가동률(ut)이 빈 종목 수(읽기만, biz.VER 5 확인용)
+bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
@@ -154,6 +155,36 @@ def do_util(st):
 
 
 
+
+def do_bl(st):
+    """단위가 의심되는 수주잔고: 이웃한 보고서끼리 100배 넘게 다르거나, 원문 표(T)의 수주 표를 새 해석으로 읽은 단위가 저장된 것과 다른 종목."""
+    from stkler import biz
+    jump, unit, n = [], [], 0
+    for r in st.scan("biz"):
+        try:
+            o = json.loads(r["json"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        bl = {p: x for p, x in (o.get("bl") or {}).items() if x and x.get("total")}
+        n += bool(bl)
+        c = str(r["code"]).zfill(6)
+        v = [bl[p]["total"] for p in sorted(bl)]
+        if any(max(a, b) / min(a, b) > 100 for a, b in zip(v, v[1:]) if a > 0 and b > 0):
+            jump.append(c)
+        p = (o.get("T") or {}).get("p", "")
+        for t in (o.get("T") or {}).get("t", []):
+            g = t.get("r") or []
+            col, start = biz._pick_column(g) if g else (None, None)
+            if col is None:
+                continue
+            u = biz._backlog_unit("", 0, g, col, start)[1]      # 표 안에 적힌 단위만
+            if u and (p not in bl or bl[p].get("unit") != u):
+                unit.append(c)
+            break
+    print(f"수주잔고 있는 종목 {n:,} · 100배 넘게 뜀 {len(jump)} · 표 안 단위와 다름 {len(unit)}")
+    print("codes=" + ",".join(sorted(set(jump + unit))))
+
+
 def do_screen(st):
     from stkler.screen import COLS
     vals = st._ws["screen"].get_all_values(value_render_option=RAW)
@@ -182,6 +213,9 @@ def main():
         return
     if mode == "check":
         do_check(st)
+        return
+    if mode == "bl":
+        do_bl(st)
         return
     if mode == "screen":
         do_screen(st)

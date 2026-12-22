@@ -147,6 +147,36 @@ def _pick_column(g):
     return None, None
 
 
+_FX_HDR = re.compile(r"USD|EUR|JPY|CNY|US\$|달러|외화|유로|엔화|위안")
+_WON_HDR = re.compile(r"\((?:단위[:：])?(조원|십억원|억원|백만원|천원|원)\)")
+
+
+def _backlog_unit(txt, pos, g, col, start):
+    """수주 표의 단위 — 고른 열의 머리 칸 → 표 안 첫 줄들의 '(단위: 천원)' → 표 앞 글 순서(가까운 것부터).
+    표 앞 글만 보면 다른 표의 단위를 집는다(2026-12-23: 234300의 '천원' 표를 백만원으로, 226340의 '원화환산' 열을 백만원으로 읽었다)."""
+    hdr = "".join(r[col] for r in g[:start] if col < len(r)).replace(" ", "")
+    if "원화환산" in hdr or "원화금액" in hdr:
+        m = _WON_HDR.search(hdr)
+        return (_UNIT_MULT[m.group(1)], m.group(1)) if m else (1.0, "원")
+    if _FX_HDR.search(hdr):
+        return None, None                          # 외화 잔고 — 환율을 모르니 쓰지 않는다
+    m = _WON_HDR.search(hdr)
+    if m:
+        return _UNIT_MULT[m.group(1)], m.group(1)
+    head = " ".join(c for r in g[:start] for c in dict.fromkeys(r))
+    if _UNIT_RE.search(head):
+        mult, unit = unit_mult(head, len(head))
+        if mult is not None:
+            return mult, unit
+    return unit_mult(txt, pos)
+
+
+def _balanced(row, col, total):
+    """합계 줄 안에서 '수주총액 − 기납품액 = 잔고'가 맞는가(0.5% 안) — 맞으면 합계는 오타가 아니다."""
+    vs = [v for v in (num(c) for c in row[:col]) if v]
+    return any(abs(a - b - total) <= abs(total) * 0.005 for a in vs for b in vs if a is not b)
+
+
 def backlog(txt):
     """{total(억원), unit, items:[[이름, 억원]]} | None — 앞에 나온 표(사업의 내용, 전사 기준)를 쓴다."""
     for tm in _TABLE.finditer(txt):
@@ -157,10 +187,10 @@ def backlog(txt):
         col, start = _pick_column(g)
         if col is None:
             continue
-        mult, unit = unit_mult(txt, tm.start())
+        mult, unit = _backlog_unit(txt, tm.start(), g, col, start)
         if mult is None:
             continue                               # 단위를 모르면 숫자에 의미가 없다
-        total, acc, n, items = None, 0.0, 0, []
+        total, acc, n, items, sure = None, 0.0, 0, [], False
         for row in g[start:]:
             if col >= len(row):
                 continue
@@ -169,7 +199,7 @@ def backlog(txt):
                 continue
             first = (row[0] if row else "").replace(" ", "")
             if _TOTAL_KW.match(first):
-                total = v
+                total, sure = v, _balanced(row, col, v)
                 break
             acc += v
             n += 1
@@ -180,7 +210,10 @@ def backlog(txt):
         if total is None:
             continue
         if n and acc > 0 and not (acc * 0.5 <= total <= acc * 2.0):   # 합계 오타(삼성중공업 '323.129')
-            total = acc
+            if sure:
+                items = []                         # 품목 줄의 칸이 밀린 보고서(182400) — 합계만 쓴다
+            else:
+                total = acc
         return {"total": round(total * mult / 1e8, 1), "unit": unit, "items": items[:15]}
     return None
 

@@ -893,6 +893,8 @@ def step_biz(st, meta, codes):
     uni = [u for u in load_universe(st, codes) if u.get("corp_code")]
     job_cc = {u["code"]: u["corp_code"] for u in uni}
     index = {str(r["code"]).zfill(6): (str(r.get("src") or ""), int(r.get("lvl") or 0)) for r in st.read_cols("biz", 4)}
+    if codes:                                              # 종목을 골라 부르면 이미 읽은 보고서도 통째로 다시 읽는다(해석을 고친 뒤 몇 종목만 바로잡을 때)
+        index = {c: ("", lvl) if c in codes else (src, lvl) for c, (src, lvl) in index.items()}
     t0, c0 = dart_clock(), dart.CALLS
 
     new = {}                                               # 이미 받은 종목의 새 정기보고서 (공시 탭)
@@ -913,7 +915,7 @@ def step_biz(st, meta, codes):
 
     def one(job):
         code, reps, prev, lvl = job
-        obj = prev or {"v": 1, "code": code}
+        obj = (None if codes else prev) or {"v": 1, "code": code}
         if prev and mark not in index[code][0].split(","):  # 판이 낮으면 새 보고서 하나만 더하지 않고 그 단계를 다시 본다(해석이 바뀌었으면 통째로, 아니면 빠진 것만)
             reps = None
         if reps is None:                                   # 단계 수집: 목록부터
