@@ -84,6 +84,14 @@ def streak(vals):
 BL_OLD = 400        # 이보다 오래된 수주잔고는 '지금 값'으로 쓰지 않는다(일)
 BL_JUMP = 20        # 1년 새 20배 넘게 늘거나 줄면 단위를 잘못 읽은 것으로 보고 증가율을 비운다
 
+BL_REV = 30         # 수주잔고가 1년 매출의 30배를 넘으면 단위를 잘못 읽은 것으로 보고 비운다(조선·방산도 3~5배)
+MAX_PAY = 50000     # 직원 평균급여 5억·임원 평균보수 200억(만원)을 넘으면 보고서의 단위 오기로 보고 비운다
+MAX_EXEC = 2000000
+
+
+def _cap(v, top):
+    return None if v is None or v > top else v
+
 
 def _backlog(bl, now):
     """biz 탭의 {기간 'YYYY.MM': {total: 억원}} → (최근 잔고, 전년 같은 시점 대비 %)."""
@@ -104,12 +112,15 @@ def _more(obj, side, rev, mc, Y, NA, now):
     out = {}
     # ---- 사업
     bl, bl_g = _backlog(side.get("bl"), now)
+    if bl and rev and rev > 0 and bl / rev > BL_REV:
+        print(f"  screen {obj['code']}: 수주잔고 {bl:,.0f}억 = 매출의 {bl / rev:,.0f}배 — 단위 의심, 비움")
+        bl = bl_g = None
     oy = _t(obj["OY"]) if obj.get("OY") else []
     last = lambda k: next((r[k] for r in reversed(oy) if r.get(k) is not None), None)
     ea = last("exec_avg")
     out.update(bl=bl, bl_g=bl_g, bl_r=_div(bl, rev, 100, 1) if rev and rev > 0 else None,
                exp="|".join(i[0] for i in (obj.get("X") or {}).get("it", [])) or None,
-               exec_avg=None if ea is None else round(ea / 1e4))
+               exec_avg=None if ea is None else _cap(round(ea / 1e4), MAX_EXEC))
     # ---- 최근 사업연도 전체 재무제표. 종목 화면(회전율·현금 회전일수·CCR 카드)과 같은 식
     i = next((i for i in range(len(Y) - 1, -1, -1) if Y[i].get("cur_assets") is not None and Y[i].get("cfo") is not None), None)
     if i is not None:
@@ -126,6 +137,8 @@ def _more(obj, side, rev, mc, Y, NA, now):
         tax = tax if tax is not None and 0 <= tax <= 0.4 else 0.22
         debt = sum(y.get(k) or 0 for k in ("borrow_st", "borrow_cl", "bonds", "borrow_lt"))
         ic = None if y.get("equity") is None else y["equity"] + debt - (y.get("cash") or 0) - (y.get("st_fin") or 0)
+        if ic is not None and ic < 0.05 * (y.get("assets") or 0):      # 투하자본이 거의 없으면(현금이 대부분) 비율이 뜻이 없다
+            ic = None
         fcf = None if y.get("capex") is None else y["cfo"] - abs(y["capex"])
         dv = y["div_total"] if y.get("div_total") is not None else ab(y.get("div_paid"))
         ec = y.get("equity_ctrl")
@@ -141,8 +154,8 @@ def _more(obj, side, rev, mc, Y, NA, now):
     # ---- 주주환원·주주
     issued = next((r[1] for r in reversed(obj.get("SH") or []) if r[1]), None) or (obj.get("shares") or {}).get("issued")
     if oy:
-        out["burn_n"] = sum(1 for r in oy if (r.get("ts_burn") or 0) > 0)
-        out["burn_r"] = _div(oy[-1].get("ts_burn") or 0, issued, 100, 2)
+        out["burn_n"] = sum(1 for r in oy if r.get("ts_burn"))        # 소각을 음수로 적는 회사가 있다
+        out["burn_r"] = _cap(_div(abs(oy[-1].get("ts_burn") or 0), issued, 100, 2), 50)
     out.update(major_r=next((r[4] for r in reversed(obj.get("SH") or []) if r[4] is not None), None),
                mr_n=last("mr_holders"), mr_r=last("mr_shares_rate"))
     # ---- 투자자별 순매수
@@ -269,7 +282,7 @@ def row(obj, emp_rows, side=None, now=None):
         "target": s.get("target_price"), "upside": _growth(s.get("target_price"), price),
         "recomm": s.get("recomm"), "feps_g": _growth(s.get("feps"), eps) if eps and eps > 0 else None,
         "emp": emp, "emp_f_r": _div(e1.get("emp_f"), emp, 100, 1), "emp_g": _growth(emp, e0.get("emp")),
-        "salary_avg": None if e1.get("salary_avg") is None else round(e1["salary_avg"] / 1e4),   # 만원
+        "salary_avg": None if e1.get("salary_avg") is None else _cap(round(e1["salary_avg"] / 1e4), MAX_PAY),   # 만원
         "rev_per_emp": _div(rev, emp, 1, 2), "op_per_emp": _div(op, emp, 1, 2),                  # 억원/인
         "execs": e1.get("execs"),
     }
