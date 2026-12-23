@@ -629,7 +629,8 @@
     co.Q = co.raw.Q; co.Y = co.raw.Y; delete co.Q0; co.pvKey = key;
     if (!r) return;
     const add = (t, o) => { const k = [...t.k, "pv"], all = [...rows(t), { ...o, pv: 1 }]; return { k, d: all.map((x) => k.map((c) => x[c] ?? null)) }; };
-    co.Q = add(co.Q, { p: pKey(r), revenue: r.revenue, op: r.op, np: r.np });
+    const prev = rows(co.raw.Q).slice(-1)[0], v = (k) => (prev[k] == null ? null : r[k]);      // 확정 재무에 없는 항목(은행의 매출)은 잠정에만 덜렁 그리지 않는다
+    co.Q = add(co.Q, { p: pKey(r), revenue: v("revenue"), op: v("op"), np: v("np") });
     const y4 = rows(co.Q).filter((x) => x.p.slice(0, 4) === String(r.year));
     if (r.q === 4 && y4.length === 4 && !rows(co.Y).some((x) => x.y === +r.year)) {
       const tot = (k) => (y4.every((x) => x[k] != null) ? Math.round(y4.reduce((a, x) => a + x[k], 0) * 10) / 10 : null);
