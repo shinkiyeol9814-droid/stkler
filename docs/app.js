@@ -2663,7 +2663,7 @@
     const box = document.createElement("div");
     box.className = "panel";
     box.innerHTML = `<div class="panel-box narrow ver-box"><div class="panel-h"><b>버전 이력</b><button class="x" data-close>×</button></div>
-      <div class="ver-list">${changelog.map((v, i) => `<section class="ver-i"><div class="ver-h"><b>v${esc(v.v)}</b>${i === 0 ? '<span class="badge">최신</span>' : ""}
+      <div class="ver-list">${changelog.slice(0, 10).map((v, i) => `<section class="ver-i"><div class="ver-h"><b>v${esc(v.v)}</b>${i === 0 ? '<span class="badge">최신</span>' : ""}
         <span class="muted small">${esc(v.d)}</span></div><ul>${v.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></section>`).join("")}</div></div>`;
     box.addEventListener("click", (e) => { if (e.target === box || e.target.closest("[data-close]")) box.remove(); });
     document.addEventListener("keydown", function esc_(e) { if (e.key === "Escape") { box.remove(); document.removeEventListener("keydown", esc_); } });
