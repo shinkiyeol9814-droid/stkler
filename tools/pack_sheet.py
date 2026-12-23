@@ -159,7 +159,7 @@ def do_util(st):
 def do_bl(st):
     """단위가 의심되는 수주잔고: 이웃한 보고서끼리 100배 넘게 다르거나, 원문 표(T)의 수주 표를 새 해석으로 읽은 단위가 저장된 것과 다른 종목."""
     from stkler import biz
-    jump, unit, hedge, n = [], [], [], 0
+    jump, unit, hedge, top, n = [], [], [], [], 0
     for r in st.scan("biz"):
         try:
             o = json.loads(r["json"])
@@ -168,6 +168,8 @@ def do_bl(st):
         bl = {p: x for p, x in (o.get("bl") or {}).items() if x and x.get("total")}
         n += bool(bl)
         c = str(r["code"]).zfill(6)
+        if bl:
+            top.append((bl[max(bl)]["total"], c))
         v = [bl[p]["total"] for p in sorted(bl)]
         if any(max(a, b) / min(a, b) > 100 for a, b in zip(v, v[1:]) if a > 0 and b > 0):
             jump.append(c)
@@ -184,7 +186,7 @@ def do_bl(st):
                 unit.append(c)
             break
     print(f"수주잔고 있는 종목 {n:,} · 100배 넘게 뜀 {len(jump)} · 표 안 단위와 다름 {len(unit)} · 환헤지로 보임 {len(hedge)}")
-    print("hedge=" + ",".join(hedge) + " unit=" + ",".join(unit))
+    print("hedge=" + ",".join(hedge) + " unit=" + ",".join(unit) + " top=" + ",".join(c for _, c in sorted(top)[-8:]))
     print("codes=" + ",".join(sorted(set(jump + unit))))
 
 
