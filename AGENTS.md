@@ -353,6 +353,10 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - **시세(v1.40):** 현재가·등락·시가총액은 universe 탭이 기준이다. `api("screen")`은 `withPrice()`가 universe 값으로 덮어 돌려준다(PER 등은 새벽 값).
   `watchPrice()`가 1분마다 `universe!I2`(갱신 시각) 한 칸을 읽어 달라졌을 때만 목록을 다시 받고, 스크리너는 `stk:price` 이벤트로 표만 다시 그린다.
   장 시작 전 네이버는 전 종목 등락을 0으로 준다 → `batch._keep_before_open`이 앞 값을 둔다. 네이버 API는 다른 사이트의 브라우저 요청을 403으로 막아 화면에서 직접 못 부른다.
+- **실시간 시세(v1.42):** `pollLive()`가 평일 09:00~15:40에 5초마다 `CFG.PRICE_URL`(worker/price.js)을 불러 `live`에 두고 `applyLive()`가 universe에 덮는다(1분 지난 값은 안 쓴다).
+  대상은 보고 있는 종목·관심기업·포트폴리오·상단 칩(최대 90종목)뿐 — 스크리너는 장중 배치 값. 화면은 `stk:live` 이벤트로 **숫자만** 바꾼다(차트·입력 중인 칸은 그대로).
+  401·403이면 이번 로그인 동안 다시 묻지 않고, 그 밖의 실패는 30초~5분 쉰다. 로컬 미리보기는 `docs/local/quote.json`(`{"q":{"005930":[가격, 등락]}}`)을 읽는다.
+  시세를 볼 수 있는 계정은 Cloudflare의 `ALLOW_EMAIL`(시트 공유와 별개). 증권사 약관상 다른 사람에게 보여도 되는지 확인하지 못했으니 본인 계정만 둘 것.
 - 데이터 읽기는 `api(action)` 한 곳으로: `universe`, `company`, `screen`(세션 1회), `insight`(탭별 10분 캐시).
 - 로컬 미리보기: `?local`이면 로그인 없이 `docs/local/*.json`을 읽는다(인사이트는 `insight_{탭}.json`).
 - **수급·급증:** kosdaq-surge 페이지를 iframe으로 띄운다 — `…/kosdaq-surge/?embed=1&theme=dark|light#{flow|inst}`.

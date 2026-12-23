@@ -264,20 +264,87 @@
     state.universe = rows;
     if (at) state.priceAt = at;
     try { LS.set("universe", { t: Date.now(), rows, at: state.priceAt }); } catch { /* 저장 공간 부족은 무시 */ }
+    applyLive();                                // 방금 받은 실시간 값이 시트 값보다 새롭다
     const [, page] = location.hash.split("/");
     renderRecent(page);
     if (!page || page === "watch" || page === "portfolio") redraw(location.hash);
-    const co = state.cache.get(page), h = document.querySelector(".co-head");
-    if (co && h) {                              // 종목 화면은 머리글만(차트를 다시 그리지 않는다)
-      const t = document.createElement("div");
-      t.innerHTML = header(co);
-      [".co-title", ".metrics"].forEach((s) => h.querySelector(s).replaceWith(t.querySelector(s)));
-      showUpdated(co);
-    }
+    drawHead(page);
     window.dispatchEvent(new Event("stk:price"));       // 스크리너가 받아 표만 다시 그린다
   }
-  const priceLabel = () => (state.priceAt ? `시세 ${state.priceAt.slice(5)}` : "");
-  const showUpdated = (co) => { $("#updated").textContent = [priceLabel(), co.updated ? `데이터 기준 ${co.updated}` : ""].filter(Boolean).join(" · "); };
+  function drawHead(code) {                     // 종목 화면은 머리글만(차트를 다시 그리지 않는다)
+    const co = state.cache.get(code), h = document.querySelector(".co-head");
+    if (!co || !h) return;
+    const t = document.createElement("div");
+    t.innerHTML = header(co);
+    [".co-title", ".metrics"].forEach((s) => h.querySelector(s).replaceWith(t.querySelector(s)));
+    showUpdated(co);
+  }
+
+  // ---- 실시간 시세(worker/price.js) — 보고 있는 종목·관심기업·포트폴리오·상단 칩만. 안 되면 장중 배치 시세 그대로
+  const LIVE_MS = 5000;
+  const live = new Map();                       // 코드 → {price, chg, at}
+  let liveBusy = false, liveWait = 0, liveFails = 0, liveOff = null;
+  const liveAt = (code) => { const v = live.get(code); return v && Date.now() - v.at < 60000 ? v.at : 0; };
+  const hms = (t) => new Date(t + 9 * 3600000).toISOString().slice(11, 19);
+  function marketOpen() {                       // 평일 09:00~15:40(한국 시각). 휴장일은 값이 안 바뀔 뿐이다
+    const k = new Date(Date.now() + 9 * 3600000), m = k.getUTCHours() * 60 + k.getUTCMinutes();
+    return k.getUTCDay() % 6 !== 0 && m >= 540 && m < 940;
+  }
+  /** 살아 있는 실시간 값을 종목 목록에 덮는다. 바뀐 종목이 있으면 true. 시가총액은 주가가 바뀐 만큼. */
+  function applyLive() {
+    let changed = false;
+    if (![...live.keys()].some(liveAt)) return false;
+    state.universe = state.universe.map((x) => {
+      const v = liveAt(x[0]) && live.get(x[0]);
+      if (!v || (x[4] === v.price && x[5] === v.chg)) return x;
+      changed = true;
+      const y = x.slice();
+      if (y[3] && y[4]) y[3] = Math.round(y[3] * v.price / y[4]);
+      y[4] = v.price; y[5] = v.chg;
+      return y;
+    });
+    return changed;
+  }
+  function liveCodes() {
+    const [, page] = location.hash.split("/");
+    const main = page === "watch" ? LS.get("watch", []) : page === "portfolio" ? LS.get("pf", []).map((h) => h.code) : /^[0-9A-Z]{6}$/.test(page || "") ? [page] : [];
+    return [...new Set([...main, ...LS.get("recent", []).slice(0, 5).map((x) => x.code)])].slice(0, 90);
+  }
+  async function pollLive() {
+    const local = CFG.API_URL === "local";
+    if (!CFG.PRICE_URL || liveBusy || Date.now() < liveWait || document.visibilityState !== "visible" || !marketOpen()
+      || Date.now() - lastUse > 30 * 60000 || !state.universe.length || (!local && (!state.token || liveOff === state.token))) return;
+    const codes = liveCodes(), token = state.token;
+    if (!codes.length) return;
+    liveBusy = true;
+    try {
+      for (let i = 0; i < codes.length; i += 30) {                     // 증권사가 한 번에 30종목까지 준다
+        const r = await fetch(local ? "local/quote.json" : `${CFG.PRICE_URL}/quote?codes=${codes.slice(i, i + 30).join(",")}`,
+          { cache: "no-store", ...(local ? {} : { headers: { Authorization: `Bearer ${token.access_token}` } }), signal: AbortSignal.timeout(10000) });
+        if (state.token !== token) return;
+        if (r.status === 401 || r.status === 403) { liveOff = token; return; }      // 허용되지 않은 계정 — 이번 로그인 동안은 다시 묻지 않는다
+        if (!r.ok) throw new Error(String(r.status));
+        const now = Date.now();
+        for (const [c, [price, chg]] of Object.entries((await r.json()).q || {})) if (codes.includes(c)) live.set(c, { price, chg, at: now });
+      }
+      liveFails = 0;
+      const changed = applyLive(), [, page] = location.hash.split("/");
+      if (changed) renderRecent(page);
+      if (changed) drawHead(page);
+      else if (state.cache.get(page) && document.querySelector(".co-head")) showUpdated(state.cache.get(page));
+      if (page === "watch" || page === "portfolio") window.dispatchEvent(new Event("stk:live"));
+    } catch { liveWait = Date.now() + Math.min(300000, 30000 * ++liveFails); }      // 잠깐 쉬었다 다시
+    finally { liveBusy = false; }
+  }
+  setInterval(pollLive, LIVE_MS);
+  window.addEventListener("hashchange", () => setTimeout(pollLive, 300));
+
+  /** 화면에 적을 시세 시각. 종목(들)이 모두 실시간이면 '실시간 시:분:초'. */
+  const priceLabel = (codes = []) => {
+    const t = codes.length ? Math.min(...codes.map(liveAt)) : 0;
+    return t ? `실시간 ${hms(t)}` : state.priceAt ? `시세 ${state.priceAt.slice(5)}` : "";
+  };
+  const showUpdated = (co) => { $("#updated").textContent = [priceLabel([co.code]), co.updated ? `데이터 기준 ${co.updated}` : ""].filter(Boolean).join(" · "); };
   /** screen 탭은 새벽 값이라 현재가·등락·시가총액은 universe(장중 갱신) 것으로 바꿔 준다. 원본은 그대로 둔다(사본 비교에 쓴다). */
   function withPrice(rows) {
     const u = new Map(state.universe.map((x) => [x[0], x]));
@@ -2479,7 +2546,7 @@
     let scr = [];
     try { scr = (await api("screen")) || []; } catch { /* 표 없이 목록만 */ }
     if (location.hash.split("/")[1] !== "watch") return;
-    const by = Object.fromEntries(scr.map((r) => [r.code, r]));
+    let by = Object.fromEntries(scr.map((r) => [r.code, r]));
     const uni = Object.fromEntries(state.universe.map((u) => [u[0], u]));
     const wish = LS.get("wish", {});
     const COLS = [["price", "현재가", (v) => fmt.n(v)], ["chg", "등락", (v) => fmt.pct(v, 2)], ["mktcap", "시가총액", fmt.eok], ["roe", "ROE", fmt.pct],
@@ -2487,20 +2554,29 @@
       ["per", "PER", (v) => fmt.n(v, 1)], ["fper", "fPER", (v) => fmt.n(v, 1)], ["pbr", "PBR", (v) => fmt.n(v, 2)], ["dps", "DPS", (v) => fmt.n(v)], ["dyield", "배당수익률", fmt.pct]];
     const gap = (w, p) => (w > 0 && p > 0 ? (w / p - 1) * 100 : null);
     const ud = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
-    const draw = () => {
-      const rowsH = watch.map((c) => {
-        const r = by[c] || {}, u = uni[c] || [], w = wish[c] || {}, price = r.price ?? u[3];
+    const body = () => watch.map((c) => {
+        const r = by[c] || {}, u = uni[c] || [], w = wish[c] || {}, price = r.price ?? u[4];
         return `<tr data-c="${c}"><td class="l"><a href="#/${c}/summary"><b>${esc(r.name || u[1] || c)}</b></a> <span class="muted small">${c}</span></td>
           ${COLS.map(([k, , f]) => `<td class="${k === "chg" ? ud(r[k]) : ""}">${r[k] == null && !(k === "price" && price) ? "-" : f(k === "price" ? price : r[k])}</td>`).join("")}
           <td><input class="wish" data-k="buy" value="${w.buy ?? ""}" placeholder="-"></td><td class="${ud(gap(w.buy, price))}">${fmt.pct(gap(w.buy, price))}</td>
           <td><input class="wish" data-k="sell" value="${w.sell ?? ""}" placeholder="-"></td><td class="${ud(gap(w.sell, price))}">${fmt.pct(gap(w.sell, price))}</td></tr>`;
-      }).join("");
-      view.innerHTML = `<div class="home"><h2>관심기업 <span class="muted small">${watch.length}개 · 희망가는 이 브라우저에만 저장</span></h2>
+    }).join("");
+    const draw = () => {
+      view.innerHTML = `<div class="home"><h2>관심기업 <span class="muted small">${watch.length}개 · 희망가는 이 브라우저에만 저장 · <span id="wAt">${esc(priceLabel(watch))}</span></span></h2>
         <section class="card wide" style="padding:0"><h3 style="padding:14px 16px 0">지표</h3><div class="tbl-wrap" style="max-height:none"><table class="data scr-t"><thead><tr><th class="l">기업</th>
-        ${COLS.map(([, n]) => `<th>${n}</th>`).join("")}<th>매수 희망가</th><th>괴리</th><th>매도 희망가</th><th>괴리</th></tr></thead><tbody>${rowsH}</tbody></table></div></section></div>`;
+        ${COLS.map(([, n]) => `<th>${n}</th>`).join("")}<th>매수 희망가</th><th>괴리</th><th>매도 희망가</th><th>괴리</th></tr></thead><tbody>${body()}</tbody></table></div></section></div>`;
       addCopy($(".card", view));
     };
     draw();
+    const onLive = () => {                       // 실시간 시세 — 표 줄만 바꾼다(희망가를 적는 중이면 건너뛴다)
+      const at = view.querySelector("#wAt");
+      if (!at) return window.removeEventListener("stk:live", onLive);
+      at.textContent = priceLabel(watch);
+      if (view.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+      by = Object.fromEntries(withPrice(scr).map((r) => [r.code, r]));
+      view.querySelector("table tbody").innerHTML = body();
+    };
+    window.addEventListener("stk:live", onLive);
     view.onchange = (e) => {                     // onchange 하나만 — 다른 화면으로 가면 아래에서 지운다
       const i = e.target.closest?.("input.wish");
       if (!i) return;
@@ -2562,7 +2638,7 @@
     disposeCharts();
     $("#updated").textContent = "";
     const ctx = { view: $("#view"), api, fmt, esc, LS, sub, css, echarts: EC, charts: state.charts,
-      card, pieCard, section, rows, yearly, series, monthlyValuation, addCopy, universe: () => state.universe, priceLabel, viewMode: () => state.view,
+      card, pieCard, section, rows, yearly, series, monthlyValuation, addCopy, universe: () => state.universe, priceLabel, withPrice, viewMode: () => state.view,
       onAuth: (e) => (e instanceof AuthError ? (logout(e.message, e.noAccess), true) : false) };
     Promise.resolve(window.STK_PAGES[name](ctx)).then(showOnTab).catch((e) => { if (!ctx.onAuth(e)) $("#view").innerHTML = `<div class="loading err">${esc(e.message)}</div>`; });
   }

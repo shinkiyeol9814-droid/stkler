@@ -5,6 +5,8 @@ window.STK_CONFIG = {
   GOOGLE_CLIENT_ID: "564360495264-alfmol6esk5l7jst999mrirrv7em5d63.apps.googleusercontent.com",
   // 데이터 구글시트 ID (docs.google.com/spreadsheets/d/<이 부분>/edit)
   SHEET_ID: "1Tr4rqxK_NXzPxQA257FwqL053rIiRJITvw1kEsc6Pz4",
+  // 실시간 시세 중계(worker/price.js, Cloudflare). 비우면 장중 배치 시세만 쓴다
+  PRICE_URL: "https://stkler-price.shinkiyeol9814.workers.dev",
 };
 
 // 로컬 개발: http://localhost:8000/?local 로 열면 로그인 없이 docs/local/*.json을 읽는다

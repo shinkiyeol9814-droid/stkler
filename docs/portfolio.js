@@ -11,15 +11,13 @@
     let scr = [];
     try { scr = (await api("screen")) || []; } catch (e) { if (ctx.onAuth(e)) return; }
     if (location.hash.split("/")[1] !== "portfolio") return;
-    const by = Object.fromEntries(scr.map((r) => [r.code, r]));
+    let by = Object.fromEntries(scr.map((r) => [r.code, r]));
     const uni = Object.fromEntries(ctx.universe().map((u) => [u[0], u]));
     const ud = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
     const save = () => LS.set("pf", pf);
     const num = (s) => { const v = +String(s ?? "").replace(/[^0-9.\-]/g, ""); return isFinite(v) && String(s ?? "").trim() !== "" ? v : null; };
 
-    function draw() {
-      ctx.charts.forEach((c) => c.dispose());
-      ctx.charts.length = 0;
+    function calc() {
       const rowsP = pf.map((h) => {
         const r = by[h.code] || {}, price = r.price ?? null, buy = h.qty && h.avg ? h.qty * h.avg : null, val = h.qty && price ? h.qty * price : null;
         const chg = r.chg ?? null, day = val != null && chg != null ? val - val / (1 + chg / 100) : null;
@@ -29,7 +27,7 @@
       const T = (k) => rowsP.reduce((a, r) => a + (r[k] || 0), 0);
       const tv = T("val"), tb = rowsP.reduce((a, r) => a + (r.val != null ? r.buy || 0 : 0), 0), tday = T("day");
       const won = (v) => (v == null ? "-" : `${fmt.n(Math.round(v))}원`);
-      view.innerHTML = `<div class="home"><h2>포트폴리오 <span class="muted small">${pf.length}종목 · 이 브라우저에만 저장 · ${ctx.priceLabel?.() ? esc(ctx.priceLabel()) + " 기준" : "최신 시세 기준"}</span></h2>
+      const html = `<div class="home"><h2>포트폴리오 <span class="muted small">${pf.length}종목 · 이 브라우저에만 저장 · ${esc(ctx.priceLabel(pf.map((h) => h.code)) || "최신 시세")} 기준</span></h2>
         <div class="kpis">
           <div class="kpi"><div class="muted small">평가금액</div><b>${won(tv)}</b></div>
           <div class="kpi"><div class="muted small">매입금액</div><b>${won(tb)}</b></div>
@@ -47,6 +45,14 @@
           <td class="${ud(r.pl)}">${won(r.pl)}</td><td class="${ud(r.ret)}">${fmt.pct(r.ret, 2)}</td><td>${fmt.pct(tv && r.val ? (r.val / tv) * 100 : null)}</td>
           <td><button class="link" data-rm="${i}" title="빼기">×</button></td></tr>`).join("") || `<tr><td colspan="11" class="muted">위에서 종목을 추가하세요.</td></tr>`}</tbody></table></div></section>
         <div class="grid" id="pfCharts"></div></div>`;
+      return { rowsP, won, html };
+    }
+
+    function draw() {
+      ctx.charts.forEach((c) => c.dispose());
+      ctx.charts.length = 0;
+      const { rowsP, won, html } = calc();
+      view.innerHTML = html;
       ctx.addCopy(view.querySelector("section.card"));
       const g = view.querySelector("#pfCharts");
       const held = rowsP.filter((r) => r.val > 0);
@@ -87,6 +93,16 @@
       view.querySelector("#pfAdd").onclick = add;
       view.querySelector("#pfAvg").onkeydown = (e) => { if (e.key === "Enter") add(); };
     }
+
+    /** 실시간 시세 — 숫자만 바꾼다. 차트는 화면을 다시 열 때 새 값으로, 입력 중이면 표를 건드리지 않는다. */
+    const onLive = () => {
+      if (!view.querySelector("#pfCharts")) return window.removeEventListener("stk:live", onLive);
+      by = Object.fromEntries(ctx.withPrice(scr).map((r) => [r.code, r]));
+      const t = document.createElement("div"), typing = view.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+      t.innerHTML = calc().html;
+      ["h2", ".kpis", ...(typing ? [] : ["table.scr-t tbody"])].forEach((s) => view.querySelector(s).replaceWith(t.querySelector(s)));
+    };
+    window.addEventListener("stk:live", onLive);
 
     view.onchange = (e) => {
       const i = e.target.closest?.("input.wish");
