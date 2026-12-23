@@ -101,6 +101,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + Heartbeat(status.json 커밋) |
 | `.github/workflows/insight.yml` | 평일 KST 08:30·12:30·16:30·19:30 인사이트 단계 + universe(현재가·등락을 낮에도 갱신) |
 | `.github/workflows/price.yml` | 평일 장중 현재가·등락·시가총액만(`--steps price`, 1분 안). 시트를 쓰는 다른 실행이 있으면 건너뛴다 |
+| `worker/price.js` | 실시간 시세 중계(Cloudflare Worker `stkler-price`, 2026-12-23). 한국투자증권 API로 **시세 조회만** 한다 — 주문·계좌 API를 넣지 말 것(같은 키로 주문도 된다). 비밀값(`KIS_APP_KEY`·`KIS_APP_SECRET`·`ALLOW_EMAIL`)과 KV 바인딩은 Cloudflare에만. 자동 배포가 아니다: 고치면 사용자가 Cloudflare 편집 화면에 붙여 넣는다. 설정 점검은 `/health`(값 없이 되는지만) |
 | `.github/workflows/scheduler.yml` | cron-job.org의 `tick`을 받아 KST 시각으로 nightly·insight를 깨운다 |
 
 ---

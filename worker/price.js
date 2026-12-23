@@ -1,0 +1,131 @@
+// Stkler 실시간 시세 중계 (Cloudflare Worker `stkler-price`) — 한국투자증권 Open API에서 현재가만 읽어 준다.
+// 이 파일은 공개 리포에 있다. 비밀값은 Cloudflare의 Settings > Variables and Secrets에만 둔다.
+//   KIS_APP_KEY, KIS_APP_SECRET : 증권사 키 (Secret)
+//   ALLOW_EMAIL                 : 시세를 볼 수 있는 구글 계정(쉼표로 여러 개, Secret). 비어 있으면 아무도 못 본다
+//   KV                          : KV 바인딩 — 접근 토큰(하루짜리)을 둔다. 발급할 때마다 알림톡이 가고 1분에 한 번만 되므로 다시 쓴다
+// 주문·계좌 API는 넣지 말 것. 부르는 주소는 아래 토큰 발급과 관심종목 시세조회 둘뿐이다.
+const KIS = "https://openapi.koreainvestment.com:9443";
+const CLIENT_ID = "564360495264-alfmol6esk5l7jst999mrirrv7em5d63.apps.googleusercontent.com";
+const ORIGINS = ["https://shinkiyeol9814-droid.github.io", "http://localhost:8000"];
+const MAX = 30;                       // 한 번에 조회할 수 있는 종목 수(증권사 한도)
+
+let token = null;                     // {t, exp}
+let issuing = null, failedAt = 0;
+const users = new Map();              // 로그인 토큰 해시 → {ok, exp}
+const quotes = new Map();             // 종목코드 → {at, v} — 여러 탭이 함께 불러도 증권사에는 한 번만
+
+const val = (x) => String(x || "").replace(/^\uFEFF/, "").trim();
+class Fail extends Error { constructor(status, code) { super(code); this.status = status; } }
+
+async function kisToken(env, fresh) {
+  const now = Date.now();
+  if (!fresh && token && token.exp > now) return token.t;
+  if (!fresh && env.KV) {
+    const saved = await env.KV.get("kis_token", "json");
+    if (saved && saved.exp > now) { token = saved; return saved.t; }
+  }
+  if (issuing) return issuing;
+  if (now - failedAt < 65000) throw new Fail(503, "token_wait");       // 발급은 1분에 한 번만 된다
+  issuing = (async () => {
+    failedAt = now;                                                   // 성공하면 지운다
+    const r = await fetch(`${KIS}/oauth2/tokenP`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ grant_type: "client_credentials", appkey: val(env.KIS_APP_KEY), appsecret: val(env.KIS_APP_SECRET) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.access_token) throw new Fail(502, `token_${j.error_code || r.status}`);
+    token = { t: j.access_token, exp: Date.now() + (Math.min(+j.expires_in || 86400, 86400) - 1800) * 1000 };
+    if (env.KV) await env.KV.put("kis_token", JSON.stringify(token), { expirationTtl: 86400 });
+    failedAt = 0;
+    return token.t;
+  })().finally(() => { issuing = null; });
+  return issuing;
+}
+
+async function fetchQuotes(env, codes, retry = true) {
+  const p = new URLSearchParams();
+  codes.forEach((c, i) => { p.set(`FID_COND_MRKT_DIV_CODE_${i + 1}`, "J"); p.set(`FID_INPUT_ISCD_${i + 1}`, c); });
+  const r = await fetch(`${KIS}/uapi/domestic-stock/v1/quotations/intstock-multprice?${p}`, { headers: {
+    authorization: `Bearer ${await kisToken(env)}`, appkey: val(env.KIS_APP_KEY), appsecret: val(env.KIS_APP_SECRET),
+    tr_id: "FHKST11300006", custtype: "P", "content-type": "application/json; charset=utf-8" } });
+  const j = await r.json().catch(() => ({}));
+  if (j.rt_cd !== "0") {
+    if (retry && ["EGW00121", "EGW00123"].includes(j.msg_cd)) {        // 토큰이 무효·만료 — 새로 받아 한 번만 다시
+      token = null;
+      await kisToken(env, true);
+      return fetchQuotes(env, codes, false);
+    }
+    throw new Fail(502, `quote_${j.msg_cd || r.status}`);
+  }
+  const out = {};
+  for (const x of j.output || []) {
+    const price = Math.abs(+x.inter2_prpr), chg = +x.prdy_ctrt;
+    if (x.inter_shrn_iscd && price > 0 && Number.isFinite(chg)) out[x.inter_shrn_iscd] = [price, chg];
+  }
+  return out;
+}
+
+async function quote(env, codes) {
+  const now = Date.now(), need = codes.filter((c) => !(now - (quotes.get(c)?.at || 0) < 2000));
+  if (need.length) {
+    const got = await fetchQuotes(env, need);
+    if (quotes.size > 3000) quotes.clear();
+    for (const c of need) quotes.set(c, { at: now, v: got[c] || null });
+  }
+  return Object.fromEntries(codes.map((c) => [c, quotes.get(c)?.v]).filter(([, v]) => v));
+}
+
+/** 이 사이트에서 로그인한 허용 계정인지 — 다른 앱이 받은 구글 토큰은 aud가 달라 막힌다. */
+async function allowed(req, env) {
+  const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!t) throw new Fail(401, "login");
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hit = users.get(h);
+  if (hit && hit.exp > Date.now()) { if (hit.ok) return; throw new Fail(403, "not_allowed"); }
+  const r = await fetch("https://oauth2.googleapis.com/tokeninfo", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ access_token: t }) });
+  if (!r.ok) throw new Fail(401, "login");
+  const i = await r.json();
+  const list = val(env.ALLOW_EMAIL).toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
+  const ok = i.aud === CLIENT_ID && String(i.email_verified) === "true" && list.includes(String(i.email || "").toLowerCase());
+  if (users.size > 500) users.clear();
+  users.set(h, { ok, exp: Date.now() + Math.min(600, +i.expires_in || 0) * 1000 });
+  if (!ok) throw new Fail(403, "not_allowed");
+}
+
+/** 설정 점검 — 값은 내보내지 않고 되는지만. 누구나 부를 수 있어 결과를 1분 동안 다시 쓴다. */
+let health = null;
+async function check(env) {
+  if (health && Date.now() - health.at < 60000) return health.v;
+  const v = { keys: !!(val(env.KIS_APP_KEY) && val(env.KIS_APP_SECRET)), kv: !!env.KV, allow: !!val(env.ALLOW_EMAIL), token: false, quote: false };
+  if (v.keys) {
+    try {
+      await kisToken(env);
+      v.token = true;
+      v.quote = !!(await quote(env, ["005930"]))["005930"];
+    } catch (e) { v.error = e instanceof Fail ? e.message : "network"; }
+  }
+  health = { at: Date.now(), v };
+  return v;
+}
+
+export default {
+  async fetch(req, env) {
+    const origin = req.headers.get("origin"), url = new URL(req.url);
+    const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", vary: "Origin" };
+    if (ORIGINS.includes(origin)) headers["access-control-allow-origin"] = origin;
+    const send = (o, status = 200) => new Response(JSON.stringify(o), { status, headers });
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { ...headers, "access-control-allow-headers": "authorization", "access-control-allow-methods": "GET", "access-control-max-age": "86400" } });
+    }
+    if (req.method !== "GET") return send({ error: "method" }, 405);
+    try {
+      if (url.pathname === "/health") return send(await check(env));
+      if (url.pathname === "/quote") {
+        await allowed(req, env);
+        const codes = [...new Set((url.searchParams.get("codes") || "").split(","))].filter((c) => /^[0-9A-Z]{6}$/.test(c)).slice(0, MAX);
+        return send({ at: Date.now(), q: codes.length ? await quote(env, codes) : {} });
+      }
+      return send({ name: "stkler-price" });
+    } catch (e) {
+      return send({ error: e instanceof Fail ? e.message : "network" }, e instanceof Fail ? e.status : 502);      // 예외 글에는 주소·키가 섞일 수 있어 그대로 내보내지 않는다
+    }
+  },
+};
