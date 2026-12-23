@@ -147,7 +147,7 @@ def _pick_column(g):
     return None, None
 
 
-_NOT_ORDER = re.compile(r"통화선도|선물환|파생상품|계약환율|약정환율")       # 환헤지 계약의 '계약잔액'(016380)
+_NOT_ORDER = re.compile(r"금융기관|통화선도|선물환|파생상품|계약환율|약정환율")       # 환헤지 계약의 '계약잔액'(016380·000490)
 _FX_HDR = re.compile(r"USD|EUR|JPY|CNY|US\$|달러|외화|유로|엔화|위안")
 _WON_HDR = re.compile(r"\((?:단위[:：])?(조원|십억원|억원|백만원|천원|원)\)")
 
