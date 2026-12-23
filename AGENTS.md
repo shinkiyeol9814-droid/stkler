@@ -82,6 +82,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `stkler/outlier.py` | 이상값 점검 → `outlier` 탭. 아래 '이상값 점검' 참고 |
 | `stkler/trade.py` · `stkler/trade_items.py` | 관세청 품목별 수출(data.go.kr, `DATA_GO_KR_KEY`) · HS코드 ↔ 관련 종목 카탈로그(사용자의 stockapp2에서 옮김) |
 | `stkler/biz.py` | 사업정보: 정기보고서 원문(document.xml)에서 부문별 매출·수주잔고·가동률·관련 표. 수주잔고·가동률 해석은 사용자의 Stockapp `dart_fin.py`를 옮김 |
+| `stkler/prelim.py` | 잠정실적 공시(영업(잠정)실적·손익구조 변경) 읽기 → `prelim` 탭. 아래 '잠정실적' 참고 |
 | `stkler/insight.py` | 공시·리포트·뉴스·업종·지수·환율·경제지표 수집, 시장심리 지수 계산 |
 | `tools/probe_biz.py` | 사업정보 수집 시험(`probe.yml`, 시트에 안 씀) — 결과 JSON을 docs/local에 두면 화면 확인 |
 | `tools/probe_fq.py` | 분기 전체 재무제표 시험(`probe.yml` mode=fq). mode=local은 종목 몇 개의 docs/local 묶음을 아티팩트로 만든다(DART까지 채워진 로컬 미리보기) |
@@ -125,7 +126,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 
 ## 배치 단계와 시각
 
-`batch.py --steps all` 순서: universe → snapshot → prices → flow → dart_q → biz → dart_fq → dart_full → dart_holder(최신 해) → dart_emp → dart_holder_old(지난 해) → disclosure → dart_own
+`batch.py --steps all` 순서: universe → snapshot → prices → flow → dart_q → biz → dart_fq → dart_full → dart_holder(최신 해) → dart_emp → dart_holder_old(지난 해) → disclosure → prelim → dart_own
 → research(+target) → news → sector → market → export → build → outlier. (biz는 dart_q 다음 — 자기 몫 `BIZ_CALLS`(8,000회)를 먼저 쓴다. 새 보고서는 전날 공시 탭에서 찾는다)
 
 | 단계 | 하는 일 | 증분 규칙 |
@@ -141,6 +142,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | flow | 종목별 투자자(외국인·기관·개인) 일별 순매수 최근 120거래일(네이버 `/api/stock/{코드}/trend`, 한 번에 60일·`bizdate`로 앞 페이지) → `flow_s` (code, updated, json) | 매일 통째로 다시(약 5,200회, 몇 분) |
 | dart_own | 연도별 임원 보수(hmvAuditAllSttus)·자기주식 취득/처분/소각(tesstkAcqsDspsSttus)·소액주주(mrhlSttus) → `own_y`. 종목별 이력 5% 대량보유(majorstock)·임원 소유보고(elestock)·자사주 결정(tsstkAqDecsn/DpDecsn/AqTrctrCnsDecsn, 3년)·공급계약(공시 원문, 최근 10건) → `own` (code, updated, parts, json) | 순서: 공시 탭에 새로 뜬 것(그 종목·그 묶음만) → 시총 상위 `OWN_TOP`(300)의 최신 해 own_y·이력 → 나머지의 최신 해·이력(parts가 4개 안 된 종목) → 지난 해(6년). 몫 `OWN_CALLS`(3,000) — 앞 단계가 DART_BUDGET을 다 써도 이만큼은 쓰고, `OWN_HARD`(18,500)는 넘지 않는다 |
 | disclosure | 상장사 공시(코스피 Y·코스닥 K) | 마지막 날짜 하루 전부터 다시 받아 합침. 30일 보관 |
+| prelim | 잠정실적 공시 원문 → `prelim`(금액 **억원**) | 공시 탭에 새로 뜬 것만(`meta.prelim_seen`), 첫 실행은 2026-10-01부터. 낮 insight에서도 돈다. 400일 보관 |
 | biz | 사업정보(정기보고서 원문) → `biz` 탭 (code, updated, lvl, src, json) | 1단계(목록+최근 보고서 5건+최신·3년 전 사업보고서 — 분기·4분기 누적 계산용) 전 종목 → 2단계(최근 13건 = 12개 분기, +6·9년 전). 단 시총 상위 `BIZ_TOP2`(300)사는 1단계가 덜 끝나도 2단계를 먼저(2026-12-16 — 1단계만으로는 분기 추이가 4개뿐). 해석이 바뀌면 `biz.VER`을 올린다(낮은 판은 다시 읽음 — 3: 부문 영업이익, 4: 사업의 개요 본문 `ov`, 2026-12-14, 5: 기간별 % 가동률 표, 2026-12-15, 6: 부문 영업이익 XBRL 표·누적·이름 맞추기, 2026-12-16, 9: 소계·지역 검산, 2026-12-19, 10: 보고서 매출로 검산, 2026-12-23). 읽은 판은 src 열 끝에 `v6.1`(`biz.MARK` = VER.FIX)처럼 적고, 2단계까지 끝난 종목도 판이 낮으면 통째로 다시 읽는다. 이미 받은 종목은 공시 탭의 새 정기보고서만. `BIZ_MINUTES`(150 — 2026-12-17 90에서 늘림, 하룻밤 약 200사. `DART_MINUTES` 240·nightly timeout 330분과 한 묶음)·`BIZ_WORKERS`(12)·`BIZ_CALLS`(8,000 — 2026-12-13 늘림, 하룻밤 약 1,050사) |
 | research / news | 증권사 리포트 / 증시 주요 뉴스 | 합쳐서 90일 / 3일 보관 |
 | target (research 안) | 기업 리포트 상세(`/api/research/company/{id}`)의 의견·목표가·작성일 주가 → `target` | 새 리포트만. 처음엔 목록을 40쪽씩 거슬러 1년 전까지(`meta.target_page`/`target_back`). 1년 보관 |
@@ -259,6 +261,16 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   고칠 땐 probe.yml `deep=1`로 원문 13건을 아티팩트로 받아 로컬에서 `seg_profit`을 돌려 볼 것(DART는 한 건에 30초).
   probe.yml 입력 `seg=1`로 못 찾은 보고서의 표를 찍어 볼 수 있다.
 
+### 잠정실적 (`prelim` 탭, 2026-12-23)
+- 회사가 거래소에 내는 '영업(잠정)실적(공정공시)'·'매출액 또는 손익구조 30% 이상 변경'이 DART에도 올라온다. 서식은 코스피·코스닥이 조금 다르다(단위가 코스닥은 머리 칸에).
+  자회사 실적을 대신 낸 공시, 월별 실적(기간 1개월), 12월 결산이 아닌 손익구조 공시는 버린다. 손익구조 공시는 연간 값만 있어 3분기 누적을 빼 4분기를 낸다.
+- **`use`='Y'인 줄만 재무 추이에 이어 붙인다:** 연결·별도가 dart_q와 같고, 공시에 적힌 지난해(없으면 직전 분기) 값이 우리 값과 맞을 때만(`prelim.settle`). 별도로만 내는 회사(콜마홀딩스)를 섞으면 실적이 급감한 것처럼 보인다.
+- **시트의 분기 재무(dart_q)에는 넣지 않는다.** 화면(app.js `withPrelim`)이 마지막 확정 분기의 바로 다음 분기일 때만 붙이고 `pv`로 표시한다((잠정) 글자·옅은 점선 막대).
+  보고서가 dart_q에 들어오면 조건이 안 맞아 저절로 확정 값만 남는다. 스크리너·기업비교·이상값 점검은 확정 값만 쓴다. 투자신호는 잠정도 쓰고 '(잠정)'을 적는다.
+- `e_*`는 공시를 읽은 때의 분기 컨센서스 — 실적이 나오면 네이버에서 사라지므로 그때 적어 둔다(소급 불가). CH(컨센서스 이력)는 **연간** 추정이라 분기 실적과 견주면 안 된다(서프라이즈 신호가 그렇게 틀려 있었다).
+- 정정 보고서: 한 번 받은 분기는 다시 안 묻는데, 최근 3일 안에 [기재정정] 분기·반기·사업보고서가 뜬 종목은 dart_q·dart_fq·dart_full이 다시 받는다(`batch.corrected`).
+- 해석을 고칠 땐 `probe.yml` mode=prov(codes 칸에 `20261020,20261118,45`)로 원문 표본을 받아 로컬에서 `prelim.parse`를 돌려 볼 것.
+
 ### 스크리너 (`screen` 탭)
 - **키 이름은 세 곳이 같아야 한다:** `stkler/screen.py`의 `COLS`·`row()`, `docs/screener.js`의 `M`. 하나만 바꾸면 필터가 조용히 빈다.
 - 새 열은 `COLS` **끝에만** 더한다(머리 줄을 이어 늘린다). 앱은 `screen!A:EZ`까지 읽는다. 채워진 수·값 분포는 `sheet.yml` mode=screen(집계만)으로 본다.
@@ -287,7 +299,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   `el [[YYYYMMDD, 보고자, 직위, 증감 주수, 보유 주수, 비율%]]`(최근 200건 — 거래 단가는 API에 없어 화면은 월말 종가로 금액을 어림),
   `td [[YYYYMMDD, 취득|처분|신탁계약, 주식수, 금액원, 시작, 종료, 목적, 접수번호]]`, `ct [[YYYYMMDD, 접수번호, 계약명, 상대, 억원, 매출액 대비%, 시작, 종료, 정정]]`.
   공급계약은 `biz.contract`가 공시 원문 표에서 읽는다(계약금액·매출액대비·계약상대·시작일·종료일).
-- 서프라이즈는 같은 분기의 마지막 컨센서스(consensus_hist, 주 1회·올해와 내년 추정·2년 보관 — 2026-12-12 월 1회에서 바꿈) 영업이익과 실제 값의 차이 ±10% 이상.
+- 서프라이즈는 잠정실적 공시 때의 분기 컨센서스(prelim `e_op`)와 영업이익의 차이 ±10% 이상(2026-12-23 — 전엔 연간 추정인 consensus_hist와 견줘 틀렸다).
 
 ### 시장심리 지수 (`insight.fear_greed`)
 - 독자 지표(외부 지수를 베끼지 않는다). 구성 7개를 각각 최근 252거래일 백분위로 바꿔 평균, 3개 이상 있을 때만 값.
@@ -335,7 +347,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 
 ## 화면 (`docs/`)
 
-- 라우팅은 해시: `#/` 홈, `#/watch`, `#/{코드}/{탭}/{하위}`(탭: summary·business·finance·fundamental·valuation·return·stock·consensus, 하위 탭은 app.js `SUBS` — 가치평가는 `valuation/sim`, 주주현황은 `return/holder`, 옛 `#/{코드}/sim`도 받는다), `#/screener`, `#/insight/{feed|disclosure|research|news|signal|sector|market}`,
+- 라우팅은 해시: `#/` 홈, `#/watch`, `#/{코드}/{탭}/{하위}`(탭: summary·business·finance·fundamental·valuation·return·stock·consensus, 하위 탭은 app.js `SUBS` — 가치평가는 `valuation/sim`, 주주현황은 `return/holder`, 옛 `#/{코드}/sim`도 받는다), `#/screener`, `#/insight/{feed|earnings|disclosure|research|news|signal|sector|market}`,
   `#/surge` `#/flow` `#/inst`(수급·급증). 사이드바 `data-nav`와 `route()`의 `navKey`가 맞아야 현재 메뉴가 강조된다.
 - 새 화면은 별도 파일에서 `window.STK_PAGES.이름 = async (ctx) => {}`로 등록하고 `index.html`에 스크립트를 넣는다.
   `ctx = {view, api, fmt, esc, LS, sub, css, echarts, charts, onAuth}`. 차트는 `ctx.charts`에 넣어야 화면 전환 때 정리된다.
