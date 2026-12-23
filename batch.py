@@ -109,6 +109,28 @@ def has_dart():
 
 
 # ---------------------------------------------------------------- 1. universe
+def _keep_before_open(rows, old):
+    """장 시작 전(08:30 배치)에는 네이버가 모든 종목의 등락을 0으로 준다 — 어제 등락이 0.0%로 덮이지 않게 앞 값을 둔다."""
+    if len(rows) < 100 or sum(1 for r in rows if not r["chg"]) < len(rows) * 0.8:
+        return rows
+    print("universe: 장 시작 전 값이라 현재가·등락은 그대로 둠")
+    keep = ("price", "chg", "mktcap", "updated")
+    return [{**r, **{k: old[r["code"]].get(k) for k in keep}} if old.get(r["code"], {}).get("price") not in (None, "") else r for r in rows]
+
+
+def step_price(st):
+    """현재가·등락·시가총액만 — 평일 장중에 자주 돈다(price.yml). 못 받은 종목은 앞 값을 둔다."""
+    now = {u["code"]: u for u in naver.universe()}
+    old = st.read("universe")
+    if len(now) < len(old) * 0.9:
+        raise RuntimeError(f"네이버 목록이 {len(now)}종목뿐이라 쓰지 않음")
+    at = now_str()
+    rows = [{**r, **({**{k: now[r["code"]][k] for k in ("price", "chg", "mktcap")}, "updated": at} if r["code"] in now else {})} for r in old]
+    rows = _keep_before_open(rows, {r["code"]: r for r in old})
+    st.replace("universe", rows)
+    print(f"price: {sum(r['code'] in now for r in old)}/{len(old)}종목")
+
+
 def step_universe(st, meta, codes):
     uni = naver.universe()
     if codes:
@@ -122,7 +144,7 @@ def step_universe(st, meta, codes):
         o = old.get(u["code"], {})
         rows.append({**u, "corp_code": cc.get(u["code"]) or o.get("corp_code", ""),
                      "industry_code": o.get("industry_code", ""), "updated": now_str()})
-    st.replace("universe", rows)
+    st.replace("universe", _keep_before_open(rows, old))
     print(f"universe: {len(rows)}종목")
 
 
@@ -1139,6 +1161,8 @@ def main():
             if s == "build":
                 n = build_all(st, codes)
                 print(f"build: {n}종목")
+            elif s == "price":                  # 전 단계(all)에는 없다 — universe가 같은 값을 받는다
+                step_price(st)
             elif s == "outlier":                # 만든 종목 묶음에서 혼자 튀는 값을 찾는다(값은 고치지 않는다)
                 outlier.run(st)
             else:

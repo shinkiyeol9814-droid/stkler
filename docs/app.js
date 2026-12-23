@@ -246,7 +246,42 @@
   ["click", "keydown", "scroll", "touchstart"].forEach((n) => window.addEventListener(n, () => { lastUse = Date.now(); }, { passive: true }));
   function keepWarm() {
     if (CFG.API_URL === "local" || !state.token || document.visibilityState !== "visible" || Date.now() - lastUse > 30 * 60000) return;
-    if (Date.now() - LS.get("warm", 0) > 50000) sheets("universe!A1", true).catch(() => {});
+    watchPrice().catch(() => {});
+  }
+  /** 시세 시각 한 칸(universe!I2)을 읽어, 장중 배치(price.yml)가 새로 썼으면 종목 목록을 다시 받아 화면의 시세만 바꾼다. */
+  let priceBusy = false;
+  async function watchPrice() {
+    if (priceBusy) return;
+    priceBusy = true;
+    try {
+      const at = String((await sheets("universe!I2", true))?.[0]?.[0] || "");
+      if (!at || at === state.priceAt || !state.universe.length) return;
+      const rows = await api("universe");
+      if (rows?.length) setUniverse(rows, at);
+    } finally { priceBusy = false; }
+  }
+  function setUniverse(rows, at) {
+    state.universe = rows;
+    if (at) state.priceAt = at;
+    try { LS.set("universe", { t: Date.now(), rows, at: state.priceAt }); } catch { /* 저장 공간 부족은 무시 */ }
+    const [, page] = location.hash.split("/");
+    renderRecent(page);
+    if (!page || page === "watch" || page === "portfolio") redraw(location.hash);
+    const co = state.cache.get(page), h = document.querySelector(".co-head");
+    if (co && h) {                              // 종목 화면은 머리글만(차트를 다시 그리지 않는다)
+      const t = document.createElement("div");
+      t.innerHTML = header(co);
+      [".co-title", ".metrics"].forEach((s) => h.querySelector(s).replaceWith(t.querySelector(s)));
+      showUpdated(co);
+    }
+    window.dispatchEvent(new Event("stk:price"));       // 스크리너가 받아 표만 다시 그린다
+  }
+  const priceLabel = () => (state.priceAt ? `시세 ${state.priceAt.slice(5)}` : "");
+  const showUpdated = (co) => { $("#updated").textContent = [priceLabel(), co.updated ? `데이터 기준 ${co.updated}` : ""].filter(Boolean).join(" · "); };
+  /** screen 탭은 새벽 값이라 현재가·등락·시가총액은 universe(장중 갱신) 것으로 바꿔 준다. 원본은 그대로 둔다(사본 비교에 쓴다). */
+  function withPrice(rows) {
+    const u = new Map(state.universe.map((x) => [x[0], x]));
+    return (rows || []).map((r) => { const x = u.get(r.code); return x && x[4] != null ? { ...r, price: x[4], chg: x[5], mktcap: x[3] || r.mktcap } : r; });
   }
   setInterval(keepWarm, 60000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { lastUse = Date.now(); keepWarm(); } });
@@ -284,7 +319,7 @@
           return (rows || []).map((r) => Object.fromEntries(h.map((k, i) => [k, k === "code" ? pad(r[i]) : r[i] === "" ? null : r[i]])));
         }, (v) => { state.screen = v; });
       }
-      return state.screen;
+      return withPrice(state.screen);
     }
     if (action === "insight") {            // 인사이트 탭 — 10분 동안 다시 읽지 않는다
       const c = (state.insight ||= {})[params.tab];
@@ -377,6 +412,7 @@
     pruneCopies();
     const cached = LS.get("universe", null)?.rows || [];
     state.universe = cached;
+    state.priceAt = LS.get("universe", null)?.at || "";
     const [, code] = location.hash.split("/");
     const needsList = !code || code === "watch";                   // 홈·관심기업만 종목 목록이 있어야 그릴 수 있다
     if (cached.length || !needsList) route();
@@ -385,15 +421,18 @@
       state.user = u;
       $("#who").textContent = u?.email ? `${u.name || ""} (${u.email})` : "";
     }).catch(() => {});
+    let at = "";
     try {
-      state.universe = (await api("universe")) || [];
+      const t = CFG.API_URL === "local" ? null : sheets("universe!I2", true).catch(() => null);
+      const got = (await api("universe")) || [];
+      at = String((await t)?.[0]?.[0] || "");
+      const drawn = cached.length || !needsList;
+      if (drawn && got.length) setUniverse(got, at);          // 이미 그린 화면은 시세만 바꾼다
+      else { state.universe = got; state.priceAt = at; LS.set("universe", { t: Date.now(), rows: got, at }); route(); }
     } catch (e) {
       await me;                    // 권한 없음 안내에 어느 계정인지 보여 주려고 사용자 정보를 기다린다
       throw e;
     }
-    try { LS.set("universe", { t: Date.now(), rows: state.universe }); } catch { /* 저장 공간 부족은 무시 */ }
-    const [, now] = location.hash.split("/");
-    if (!now || now === "watch") route();                         // 새 목록으로 홈·관심기업을 다시 그린다
   }
 
   // ------------------------------------------------------------------ 숫자
@@ -2340,7 +2379,7 @@
       withFq(co, F);
     }
     pushRecent(co);
-    $("#updated").textContent = co.updated ? `데이터 기준 ${co.updated}` : "";
+    showUpdated(co);
     view.innerHTML = header(co) +
       `<div class="tabs">${TABS.map(([k, t]) => `<a class="tab ${k === tab ? "on" : ""}" href="#/${code}/${k}">${t}</a>`).join("")}</div>` +
       (subs ? `<div class="subtabs">${subs.map(([k, t]) => `<a class="${k === sub ? "on" : ""}" href="#/${code}/${tab}/${k}">${t}</a>`).join("")}</div>` : "") +
@@ -2523,7 +2562,7 @@
     disposeCharts();
     $("#updated").textContent = "";
     const ctx = { view: $("#view"), api, fmt, esc, LS, sub, css, echarts: EC, charts: state.charts,
-      card, pieCard, section, rows, yearly, series, monthlyValuation, addCopy, universe: () => state.universe, viewMode: () => state.view,
+      card, pieCard, section, rows, yearly, series, monthlyValuation, addCopy, universe: () => state.universe, priceLabel, viewMode: () => state.view,
       onAuth: (e) => (e instanceof AuthError ? (logout(e.message, e.noAccess), true) : false) };
     Promise.resolve(window.STK_PAGES[name](ctx)).then(showOnTab).catch((e) => { if (!ctx.onAuth(e)) $("#view").innerHTML = `<div class="loading err">${esc(e.message)}</div>`; });
   }

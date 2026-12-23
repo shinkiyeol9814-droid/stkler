@@ -1,4 +1,4 @@
-// 포트폴리오 — 보유 종목·수량·평균단가를 이 브라우저(localStorage stk:pf)에 두고, 스크리너 표의 오늘 시세로 평가한다.
+// 포트폴리오 — 보유 종목·수량·평균단가를 이 브라우저(localStorage stk:pf)에 두고, 장중에 갱신되는 시세(universe)로 평가한다.
 // 서버에 저장하지 않는다(다른 기기와 공유되지 않음).
 (() => {
   "use strict";
@@ -29,7 +29,7 @@
       const T = (k) => rowsP.reduce((a, r) => a + (r[k] || 0), 0);
       const tv = T("val"), tb = rowsP.reduce((a, r) => a + (r.val != null ? r.buy || 0 : 0), 0), tday = T("day");
       const won = (v) => (v == null ? "-" : `${fmt.n(Math.round(v))}원`);
-      view.innerHTML = `<div class="home"><h2>포트폴리오 <span class="muted small">${pf.length}종목 · 이 브라우저에만 저장 · 시세는 스크리너 표(새벽 배치) 기준</span></h2>
+      view.innerHTML = `<div class="home"><h2>포트폴리오 <span class="muted small">${pf.length}종목 · 이 브라우저에만 저장 · ${ctx.priceLabel?.() ? esc(ctx.priceLabel()) + " 기준" : "최신 시세 기준"}</span></h2>
         <div class="kpis">
           <div class="kpi"><div class="muted small">평가금액</div><b>${won(tv)}</b></div>
           <div class="kpi"><div class="muted small">매입금액</div><b>${won(tb)}</b></div>

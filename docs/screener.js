@@ -273,6 +273,7 @@
       const out = apply();
       $("#scr-n").textContent = `${fmt.n(out.length)}개 기업`;
       $("#scr-note").textContent = st.filters.length ? " · 값이 없는 종목은 조건에서 빠집니다" : "";
+      if (ctx.priceLabel?.()) $("#scr-note").textContent += ` · ${ctx.priceLabel()} (PER 등 지표는 새벽 기준)`;
       const cols = [...new Set([...st.filters.map((f) => f.k).filter((k) => k !== "mktcap"), ...st.cols])].filter((k) => BY[k]);
       const cell = (k, r) => (PICK.has(BY[k].unit) ? esc(String(r[k] || "-").replace(/\|/g, ", ")) : F(BY[k], r[k]));
       const th = (k, label, cls = "") => `<th data-sort="${k}" class="${cls} ${st.sort.k === k ? "on" : ""}">${esc(label)}${st.sort.k === k ? (st.sort.d < 0 ? " ▼" : " ▲") : ""}</th>`;
@@ -290,6 +291,14 @@
       save();
       return out;
     }
+
+    // 장중에 시세가 새로 오면 표만 다시 그린다(고른 필터·스크롤은 그대로)
+    const onPrice = async () => {
+      if (!view.querySelector("#scr-tb")) return window.removeEventListener("stk:price", onPrice);
+      const got = await api("screen").catch(() => null);
+      if (got && view.querySelector("#scr-tb")) { rows = got; render(); }
+    };
+    window.addEventListener("stk:price", onPrice);
 
     // ---- 필터 추가·편집 패널
     function openPanel(focusKey) {

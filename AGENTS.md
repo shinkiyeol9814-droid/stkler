@@ -100,6 +100,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `docs/privacy.html` | 개인정보처리방침 — OAuth 앱 '게시' 상태에 필요(지우지 말 것) |
 | `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + Heartbeat(status.json 커밋) |
 | `.github/workflows/insight.yml` | 평일 KST 08:30·12:30·16:30·19:30 인사이트 단계 + universe(현재가·등락을 낮에도 갱신) |
+| `.github/workflows/price.yml` | 평일 장중 현재가·등락·시가총액만(`--steps price`, 1분 안). 시트를 쓰는 다른 실행이 있으면 건너뛴다 |
 | `.github/workflows/scheduler.yml` | cron-job.org의 `tick`을 받아 KST 시각으로 nightly·insight를 깨운다 |
 
 ---
@@ -183,7 +184,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   (Stkapp에서 안 쓰게 된 `run_surge_batch` 잡을 이름·주소를 바꿔 재활용.) 토큰은 fine-grained, Contents: Read and write,
   **cron-job.org에만** 있다 — 리포·시크릿에 넣지 말 것.
 - `scheduler.yml`이 KST 시각을 보고 ±15분 안의 칸만 실행: 매일 01:30 → nightly(2026-12-22 03:00에서 옮김), 03:00 → nightly 예비(`backup=true` — 도는 중이거나 오늘 돌았으면 건너뜀), 평일 08:30·12:30·16:30·19:30 → insight.
-  나머지 tick은 아무것도 안 한다. 시험은 수동 실행 입력 `at`(예: `4 08:30` = 목요일 08:30).
+  평일 09:00~16:10의 나머지 tick은 price.yml(2026-12-23) — 더 자주 돌리려면 cron-job.org의 시각만 늘리면 된다. 그 밖의 tick은 아무것도 안 한다. 시험은 수동 실행 입력 `at`(예: `4 08:30` = 목요일 08:30).
 - 각 워크플로의 `schedule`은 tick이 끊겼을 때를 위한 **예비**로 남겼다. nightly 예비는 그날(KST) 이미 돌았으면
   (`docs/status.json`의 `last_run`) 건너뛴다. insight는 두 번 돌아도 합치기만 하므로 막지 않는다.
 
@@ -343,6 +344,9 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   분모는 지난번 크기(localStorage `stk:sz`, 키 = 탭!열 꼴), 처음엔 `NET_GUESS`. 종목별 탭(company·own·flow_s·biz)의 코드→행 지도는
   localStorage `stk:rows:{탭}`(3일)에 두고 `A{행}:{열}{행}`을 읽어 A열이 그 종목인지 확인한다 — 다르면 지도를 새로 받는다(`rowCell`).
   콘솔에서 `STK_DEBUG = true`면 읽기마다 걸린 ms·KB를 찍는다.
+- **시세(v1.40):** 현재가·등락·시가총액은 universe 탭이 기준이다. `api("screen")`은 `withPrice()`가 universe 값으로 덮어 돌려준다(PER 등은 새벽 값).
+  `watchPrice()`가 1분마다 `universe!I2`(갱신 시각) 한 칸을 읽어 달라졌을 때만 목록을 다시 받고, 스크리너는 `stk:price` 이벤트로 표만 다시 그린다.
+  장 시작 전 네이버는 전 종목 등락을 0으로 준다 → `batch._keep_before_open`이 앞 값을 둔다. 네이버 API는 다른 사이트의 브라우저 요청을 403으로 막아 화면에서 직접 못 부른다.
 - 데이터 읽기는 `api(action)` 한 곳으로: `universe`, `company`, `screen`(세션 1회), `insight`(탭별 10분 캐시).
 - 로컬 미리보기: `?local`이면 로그인 없이 `docs/local/*.json`을 읽는다(인사이트는 `insight_{탭}.json`).
 - **수급·급증:** kosdaq-surge 페이지를 iframe으로 띄운다 — `…/kosdaq-surge/?embed=1&theme=dark|light#{flow|inst}`.
