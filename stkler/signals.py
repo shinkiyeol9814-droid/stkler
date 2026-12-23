@@ -18,33 +18,43 @@ def _lab(p):
     return f"{p[2:4]}년 {int(p[4:]) // 3}분기"
 
 
-def signals(obj, sr):
+def _n(v):
+    return None if v in (None, "") else float(v)
+
+
+def signals(obj, sr, pre=None):
+    """pre: prelim 탭의 그 종목 최신 줄(잠정실적, 억원). 확정 분기가 아직 없으면 마지막 분기로 이어 붙인다."""
     out = []
     Q = [q for q in _t(obj["Q"]) if q.get("op") is not None]
+    tag, pp = "", None
+    if pre and pre.get("use") == "Y" and _n(pre.get("op")) is not None:
+        pp = f"{int(pre['year'])}{int(pre['q']) * 3:02d}"
+        nxt = Q and (f"{int(Q[-1]['p'][:4]) + 1}03" if Q[-1]["p"][4:] == "12" else f"{Q[-1]['p'][:4]}{int(Q[-1]['p'][4:]) + 3:02d}")
+        if pp == nxt:
+            Q = Q + [{"p": pp, "revenue": _n(pre.get("revenue")), "op": _n(pre["op"]), "np": _n(pre.get("np"))}]
+            tag = "(잠정)"
     if len(Q) >= 8:
         last, prev = Q[-1], Q[:-1]
         mx = max(q["op"] for q in prev)
         if last["op"] > 0 and last["op"] > mx:
             out.append({"type": "분기 최대 영업이익", "v": last["op"],
-                        "text": f"{_lab(last['p'])} 영업이익 {_eok(last['op'])} — 직전 최대 {_eok(mx)}를 넘었습니다"})
+                        "text": f"{_lab(last['p'])}{tag} 영업이익 {_eok(last['op'])} — 직전 최대 {_eok(mx)}를 넘었습니다"})
         yo = next((q for q in prev if q["p"] == f"{int(last['p'][:4]) - 1}{last['p'][4:]}"), None)
         if yo and yo["op"] < 0 < last["op"]:
             out.append({"type": "흑자 전환", "v": last["op"],
-                        "text": f"{_lab(last['p'])} 영업이익 {_eok(last['op'])} (전년 같은 분기 {_eok(yo['op'])})"})
+                        "text": f"{_lab(last['p'])}{tag} 영업이익 {_eok(last['op'])} (전년 같은 분기 {_eok(yo['op'])})"})
         if yo and yo["op"] > 0 > last["op"]:
             out.append({"type": "적자 전환", "v": -last["op"],
-                        "text": f"{_lab(last['p'])} 영업손실 {_eok(last['op'])} (전년 같은 분기 {_eok(yo['op'])})"})
-    # 실적 서프라이즈: 같은 분기의 마지막 컨센서스(영업이익)와 실제 값
-    if Q and obj.get("CH"):
+                        "text": f"{_lab(last['p'])}{tag} 영업손실 {_eok(last['op'])} (전년 같은 분기 {_eok(yo['op'])})"})
+    # 실적 서프라이즈: 마지막 분기의 영업이익 ↔ 잠정실적을 공시한 때의 '그 분기' 컨센서스
+    # (컨센서스 이력 CH는 연간 추정이라 분기 값과 견주면 안 된다 — 2026-12-23에 고침)
+    e = _n((pre or {}).get("e_op")) if Q and pp == Q[-1]["p"] else None
+    if e and e > 0:
         last = Q[-1]
-        est = [c for c in obj["CH"] if str(c[1]) == last["p"] and c[2]]
-        if est:
-            e = est[-1][2]
-            if e > 0:
-                gap = (last["op"] / e - 1) * 100
-                if abs(gap) >= 10:
-                    out.append({"type": "실적 서프라이즈" if gap > 0 else "실적 쇼크", "v": abs(gap),
-                                "text": f"{_lab(last['p'])} 영업이익 {_eok(last['op'])} — 컨센서스 {_eok(e)} 대비 {gap:+.0f}%"})
+        gap = (last["op"] / e - 1) * 100
+        if abs(gap) >= 10:
+            out.append({"type": "실적 서프라이즈" if gap > 0 else "실적 쇼크", "v": abs(gap),
+                        "text": f"{_lab(last['p'])}{tag} 영업이익 {_eok(last['op'])} — 컨센서스 {_eok(e)} 대비 {gap:+.0f}%"})
     rg, og = sr.get("rev_g"), sr.get("op_g")
     if rg is not None and rg >= 30 and (og or 0) >= 30:
         out.append({"type": "고성장", "v": rg, "text": f"최근 4개 분기 매출 {rg:+.0f}%, 영업이익 {og:+.0f}% (1년 전 대비)"})

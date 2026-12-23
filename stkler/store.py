@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 # 탭 이름 → 헤더. 배치가 처음 돌 때 없는 탭은 이 헤더로 만든다.
+from stkler.prelim import COLS as PRELIM_COLS
 from stkler.screen import COLS as SCREEN_COLS
 
 SCHEMA = {
@@ -49,6 +50,7 @@ SCHEMA = {
     "meta": ["key", "value"],
     # 인사이트 (stkler/insight.py)
     "disclosure": ["date", "rcept_no", "code", "name", "market", "cat", "title", "filer", "rm"],
+    "prelim": PRELIM_COLS,                       # 잠정실적 공시(stkler/prelim.py) — 금액 억원, e_*는 공시 때의 분기 컨센서스
     "research": ["date", "kind", "id", "code", "name", "category", "title", "broker", "reads"],
     "news": ["dt", "office", "oid", "aid", "title", "body"],
     "sector": ["no", "name", "count", "mktcap", "chg", "r1m", "r3m", "r6m", "ytd", "r1y", "rise", "fall"],

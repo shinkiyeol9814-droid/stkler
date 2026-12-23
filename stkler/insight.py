@@ -49,14 +49,14 @@ def classify(title):
     return "기타"
 
 
-def disclosures(dart, since, until):
+def disclosures(dart, since, until, **more):
     """DART 공시 목록 — 코스피(Y)·코스닥(K)만."""
     out = []
     for cls in ("Y", "K"):
         page = 1
         while True:
             j = dart._get("list.json", bgn_de=since.strftime("%Y%m%d"), end_de=until.strftime("%Y%m%d"),
-                          corp_cls=cls, page_no=str(page), page_count="100")
+                          corp_cls=cls, page_no=str(page), page_count="100", **more)
             rows = j if isinstance(j, list) else (j.get("list") or [])
             for r in rows:
                 rn = r.get("rcept_no", "")

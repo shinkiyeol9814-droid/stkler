@@ -27,7 +27,7 @@ if scr.exists():                                   # 스크리너: 숫자로 바
     rows = [{k: (v if k in ("code", "name", "market") else num(v)) for k, v in r.items()}
             for r in csv.DictReader(scr.open(encoding="utf-8"))]
     json.dump(rows, (dst / "screen.json").open("w", encoding="utf-8"), ensure_ascii=False)
-for tab in ("disclosure", "research", "news", "sector", "industry", "market", "econ", "signal"):
+for tab in ("disclosure", "prelim", "research", "news", "sector", "industry", "market", "econ", "signal"):
     f = src / f"{tab}.csv"
     if f.exists():
         rows = list(csv.DictReader(f.open(encoding="utf-8")))

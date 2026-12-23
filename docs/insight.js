@@ -1,7 +1,7 @@
 // 인사이트 — 피드·공시·리포트·뉴스·투자신호·업종·시장. 데이터는 배치가 시트에 쌓은 탭(stkler/insight.py).
 (() => {
   "use strict";
-  const TABS = [["feed", "피드"], ["disclosure", "공시·IR"], ["research", "리포트"], ["news", "뉴스"], ["signal", "투자신호"],
+  const TABS = [["feed", "피드"], ["earnings", "실적발표"], ["disclosure", "공시·IR"], ["research", "리포트"], ["news", "뉴스"], ["signal", "투자신호"],
     ["sector", "업종"], ["market", "시장"]];
   const DCATS = ["전체", "실적", "주주가치", "계약·투자", "지분·이슈", "자본구조", "투자위험", "IR", "기타"];
   const IMPORTANT = new Set(["실적", "주주가치", "계약·투자", "자본구조", "투자위험"]);
@@ -45,6 +45,35 @@
       };
       return `<p class="muted small ins-note">${d0 ? `${ymd(d0)} 주요 공시(실적·주주가치·계약·자본·위험), ` : ""}최근 기업 리포트, 오늘의 투자신호입니다.</p>
         <div class="ins-grid">${sec("공시", "주요 공시")}${sec("신호", "투자신호")}${sec("리포트", "새 리포트")}</div>`;
+    }
+
+    // ---------------------------------------------------------------- 실적발표 (잠정실적 공시 — stkler/prelim.py)
+    async function earnings() {
+      const all = await load("prelim");
+      if (!all.length) return empty("아직 읽은 잠정실적 공시가 없습니다. 회사가 '영업(잠정)실적'을 공시하면 그날 채워집니다.");
+      const rows = all.filter((r) => r.fs === "CFS" || !all.some((x) => x.fs === "CFS" && x.code === r.code && x.year === r.year && x.q === r.q));      // 연결이 있으면 별도는 뺀다
+      const st = { q: "", watch: false, by: "date" }, watch = new Set(LS.get("watch", []));
+      const g = (a, b) => (a == null || b == null || b <= 0 || a < 0 ? null : (a / b - 1) * 100);
+      const chg = (a, b) => (a == null || b == null ? "-" : b < 0 && a > 0 ? `<span class="up">흑자전환</span>` : b > 0 && a < 0 ? `<span class="down">적자전환</span>` : a < 0 && b < 0 ? "적자지속"
+        : g(a, b) == null ? "-" : `<span class="${ud(g(a, b))}">${sign(g(a, b), 1)}</span>`);
+      body.innerHTML = `<p class="muted small ins-note">회사가 보고서보다 먼저 공시한 잠정실적(억원)입니다. 확정 값은 분기·사업보고서가 나오면 기업 화면에 반영됩니다.</p>
+        <div class="ins-ctrl"><div class="chips2" id="eb">${[["date", "최신순"], ["yoy", "영업이익 증가율순"], ["est", "예상 대비순"]].map(([k, l]) => `<button data-c="${k}">${l}</button>`).join("")}</div>
+        <label class="chk"><input type="checkbox" id="ew"> 관심기업만</label><input id="eq" class="psearch inline" placeholder="기업명"></div><div id="el"></div>`;
+      const draw = () => {
+        body.querySelectorAll("#eb button").forEach((b) => b.classList.toggle("on", b.dataset.c === st.by));
+        const val = (r) => (st.by === "yoy" ? g(r.op, r.op_py) : g(r.op, r.e_op)) ?? -1e9;
+        const xs = rows.filter((r) => (!st.watch || watch.has(r.code)) && (!st.q || String(r.name).toLowerCase().includes(st.q)))
+          .sort((a, b) => (st.by === "date" ? (String(a.rcept_no) < String(b.rcept_no) ? 1 : -1) : val(b) - val(a)));
+        body.querySelector("#el").innerHTML = `<div class="muted small">${fmt.n(xs.length)}건${xs.length > 300 ? " 중 300건" : ""}</div>
+          <div class="scr-table"><table class="data scr-t"><thead><tr><th class="l">공시일</th><th class="l">기업</th><th class="l">분기</th><th>매출액</th><th>전년비</th><th>영업이익</th><th>전년비</th><th>예상 대비</th><th>순이익</th><th>전년비</th><th class="l">기준</th></tr></thead>
+          <tbody>${xs.slice(0, 300).map((r) => `<tr><td class="l"><a href="${dartUrl(r.rcept_no)}" target="_blank" rel="noopener">${ymd(r.date)}</a></td><td class="l">${co(r.code, r.name)}</td><td class="l">${String(r.year).slice(2)}년 ${r.q}분기</td>
+            ${["revenue", "op", "np"].map((k) => `<td>${r[k] == null ? "-" : fmt.n(r[k])}</td><td>${chg(r[k], r[k + "_py"])}</td>${k === "op" ? `<td>${chg(r.op, r.e_op)}</td>` : ""}`).join("")}<td class="l muted">${r.fs === "CFS" ? "연결" : "별도"}</td></tr>`).join("")}</tbody></table></div>`;
+      };
+      body.querySelector("#eb").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.by = b.dataset.c; draw(); } };
+      body.querySelector("#eq").oninput = (e) => { st.q = e.target.value.trim().toLowerCase(); draw(); };
+      body.querySelector("#ew").onchange = (e) => { st.watch = e.target.checked; draw(); };
+      draw();
+      return null;
     }
 
     // ---------------------------------------------------------------- 공시
@@ -255,7 +284,7 @@
       return null;
     }
 
-    const R = { feed, disclosure, research, news, signal, sector, market };
+    const R = { feed, earnings, disclosure, research, news, signal, sector, market };
     const html = await R[tab]();
     if (html != null) body.innerHTML = html;
   };

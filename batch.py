@@ -14,6 +14,7 @@
   dart_full : 사업보고서 전체 재무제표·배당·기업개요 — 하루 호출 한도 안에서 시총 큰 종목부터 백필
   dart_holder: 주식수·최대주주 지분 — 최신 해는 dart_emp보다 먼저, 지난 해(dart_holder_old)는 뒤에
   dart_emp  : 직원·임원 현황(최근 네 해) — 남은 호출 몫으로
+  prelim    : 잠정실적 공시(영업(잠정)실적·손익구조 변경) — 공시 탭에 새로 뜬 것만
   disclosure, research, news, sector, market : 인사이트(공시·리포트·뉴스·업종·시장지표)
   export    : 관세청 품목별 수출(HS ↔ 관련 종목, stkler/trade_items.py) — 처음 2017년부터, 이후 최근 13개월
   build     : 화면용 JSON 묶음(company 탭) + 스크리너 지표(screen) + 투자신호(signal)
@@ -28,7 +29,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
-from stkler import biz, dart, insight, naver, trade
+from stkler import biz, dart, insight, naver, prelim, trade
 from stkler.build import build_all
 from stkler.screen import streak
 from stkler import outlier
@@ -287,6 +288,10 @@ def _dart_q(st, meta, codes):
     # 순이익이 빈 행은 아직 안 받은 것으로 친다(다시 받으면 같은 (종목, 연도, 분기) 줄을 새 값으로 바꾼다)
     have = {(r["code"], r["year"], r["q"]) for r in all_rows if r.get("np") not in (None, "")}
     old_keys = {(r["code"], str(r["year"]), str(r["q"])) for r in all_rows}
+    fixed = corrected(st)                               # 정정 보고서는 다시 받는다
+    have -= fixed
+    if fixed:
+        log(f"dart_q: 정정 보고서 {len(fixed)}건 다시 받음")
     refetched = False
     done = set(meta.get("dart_q_done", []))
     by_cc = {u["corp_code"]: u["code"] for u in uni}
@@ -294,12 +299,13 @@ def _dart_q(st, meta, codes):
     added = 0
     t_q = time.time()
     todo = [(y, q) for y in range(t.year, FIRST_YEAR - 1, -1) for q in (4, 3, 2, 1)   # 최신 분기부터
-            if f"{y}Q{q}" not in done and t >= _deadline(y, q) - timedelta(days=30)]   # 아직 낼 때가 안 된 분기 제외
+            if (f"{y}Q{q}" not in done or any(k[1:] == (str(y), str(q)) for k in fixed)) and t >= _deadline(y, q) - timedelta(days=30)]   # 아직 낼 때가 안 된 분기 제외
     log(f"dart_q: 받을 분기 {len(todo)}개 ({', '.join(f'{y}Q{q}' for y, q in todo[:4])}{' …' if len(todo) > 4 else ''})")
     for n_q, (year, q) in enumerate(todo, 1):
         key = f"{year}Q{q}"
         dl = _deadline(year, q)
-        missing = [u["corp_code"] for u in uni if (u["code"], str(year), str(q)) not in have]
+        missing = [u["corp_code"] for u in uni if (u["code"], str(year), str(q)) not in have
+                   and (key not in done or (u["code"], str(year), str(q)) in fixed)]
         rows = []
         cut = False
         chunks = [missing[i:i + 100] for i in range(0, len(missing), 100)]
@@ -348,10 +354,10 @@ def step_dart_fq(st, meta, codes):
     rank = {u["code"]: i for i, u in enumerate(uni)}
     cc = {u["code"]: u["corp_code"] for u in uni}
     have = {str(r["code"]).zfill(6): set(filter(None, str(r.get("have") or "").split(","))) for r in st.read_cols("fin_q", 3)}
-    this, jobs = today().year, {}
+    this, jobs, fixed = today().year, {}, corrected(st)
     for r in st.read("dart_q"):
         c, y, q = str(r["code"]).zfill(6), int(r["year"]), int(r["q"])
-        if c not in cc or q == 4 or y <= this - FQ_YEARS or (f"{y}.{q}" in have.get(c, ()) and not codes):      # --codes로 부르면 이미 받은 분기도 다시
+        if c not in cc or q == 4 or y <= this - FQ_YEARS or (f"{y}.{q}" in have.get(c, ()) and not codes and (c, str(y), str(q)) not in fixed):      # --codes로 부르면 이미 받은 분기도 다시
             continue
         tier = max(0, this - y - 1) + (0 if codes or rank[c] < BIZ_TOP2 else 1)
         jobs.setdefault((tier, rank[c], c), []).append((y, q, r.get("fs") or "CFS"))
@@ -415,6 +421,7 @@ def step_dart_full(st, meta, codes):
     old_y = st.read("dart_y")
     # 항목을 늘린 뒤(fv) 옛 줄은 없는 것으로 본다 → 다시 받아 붙이고, 끝에 (종목, 연도)마다 마지막 줄만 남긴다
     have_y = {(r["code"], r["year"]) for r in old_y if int(float(r.get("fv") or 0)) >= dart.FULL_VER}
+    have_y -= {(c, y) for c, y, q in corrected(st) if q == "4"}       # 정정된 사업보고서는 다시 받는다
     old_keys = {(r["code"], r["year"]) for r in old_y}
     stale = len(old_keys) - len(have_y)
     if stale:
@@ -904,6 +911,83 @@ def step_disclosure(st, meta, codes):
     print(f"disclosure: 새로 {len(new)}건, 보관 {len(rows)}건")
 
 
+PRELIM_DAYS, PRELIM_FROM, PRELIM_MINUTES = 400, "20261001", 12
+
+
+def step_prelim(st, meta, codes):
+    """잠정실적 공시 원문 → prelim. 공시 탭에 새로 뜬 것만 읽는다(첫 실행은 PRELIM_FROM부터 목록을 받는다).
+    화면이 이 탭을 바로 읽어 합치므로 company를 다시 만들지 않아도 낮에 낸 실적이 그날 보인다."""
+    if not has_dart():
+        print("prelim: DART_API_KEY 없음 — 건너뜀")
+        return
+    seen = set(meta.get("prelim_seen", []))
+    src = st.read("disclosure")
+    if not meta.get("prelim_filled"):
+        src = src + insight.disclosures(dart, datetime.strptime(PRELIM_FROM, "%Y%m%d").date(), today(), pblntf_ty="I")
+    todo = {str(r["rcept_no"]): r for r in src if prelim.is_prelim(r["title"]) and str(r["rcept_no"]) not in seen
+            and (not codes or str(r["code"]).zfill(6) in codes)}
+    todo = [todo[k] for k in sorted(todo)]              # 접수 순서대로 — 정정이 나중에 덮는다
+    if not todo:
+        meta.set("prelim_filled", True)
+        print("prelim: 새 공시 없음")
+        return
+    dq = {}
+    for r in st.read("dart_q"):
+        dq.setdefault(str(r["code"]).zfill(6), {})[(int(r["year"]), int(r["q"]))] = r
+    est = {(str(r["code"]).zfill(6), str(r["period"])): r for r in st.read("naver_fin") if r.get("freq") == "Q" and r.get("est") == "Y"}
+    rows = {(str(r["code"]).zfill(6), str(r["year"]), str(r["q"]), r["fs"]): r for r in st.read("prelim")}
+    t0, n, skip, fail, cut = time.time(), 0, 0, 0, False
+    for i in range(0, len(todo), DART_WORKERS):
+        if time.time() - t0 > PRELIM_MINUTES * 60:
+            cut = True
+            break
+        part = todo[i:i + DART_WORKERS]
+        res = par(lambda d: (prelim.parse(biz.document(str(d["rcept_no"])), str(d["date"])),), part)
+        for d, x in zip(part, res):
+            no, c = str(d["rcept_no"]), str(d["code"]).zfill(6)
+            if not isinstance(x, tuple):                # 못 받은 것은 다음 실행이 다시
+                fail += 1
+                continue
+            seen.add(no)
+            if not x[0]:
+                skip += 1
+                continue
+            r = prelim.to_eok(prelim.settle({**x[0], "code": c, "date": str(d["date"]), "rcept_no": no, "name": d["name"]}, dq.get(c, {})))
+            key = (c, str(r["year"]), str(r["q"]), r["fs"])
+            old = rows.get(key) or {}
+            e = est.get((c, f"{r['year']}{int(r['q']) * 3:02d}")) or {}
+            for k, v in (("e_revenue", e.get("revenue")), ("e_op", e.get("op")), ("e_np", e.get("np_ctrl") or e.get("np"))):      # 억원. 정정이면 처음 공시 때의 추정을 지킨다
+                r[k] = old[k] if old.get(k) not in (None, "") else float(v) if v not in (None, "") else None
+            rows[key] = r
+            n += 1
+        try:
+            raise_limit(res)
+        except dart.RateLimited:
+            print("prelim: DART 호출 한도 — 다음 실행이 이어 받는다")
+            cut = True
+            break
+    lim = (today() - timedelta(days=PRELIM_DAYS)).strftime("%Y%m%d")
+    keep = sorted((r for r in rows.values() if str(r["date"]) >= lim), key=lambda r: str(r["rcept_no"]), reverse=True)
+    if n:
+        st.replace("prelim", keep)
+    if not cut and not fail:
+        meta.set("prelim_filled", True)
+    old_no = (today() - timedelta(days=120)).strftime("%Y%m%d")
+    meta.set("prelim_seen", sorted(s for s in seen if s[:8] >= old_no))
+    print(f"prelim: 새 공시 {len(todo)}건 → 읽음 {n}, 해당 없음 {skip}, 실패 {fail}{' (시간·한도로 나머지는 다음에)' if cut else ''} · "
+          f"보관 {len(keep)}건, 그중 재무에 이어 쓸 것 {sum(r.get('use') == 'Y' for r in keep)}건")
+
+
+def corrected(st):
+    """최근 3일 안에 나온 정정 보고서 → {(종목, 연도, 분기)}. 정정된 값을 다시 받게 한다(한 번 받은 분기는 원래 다시 묻지 않는다)."""
+    lim, out = (today() - timedelta(days=3)).strftime("%Y%m%d"), set()
+    for r in st.read("disclosure"):
+        m = re.search(r"정정\](분기|반기|사업)보고서\s*\((\d{4})\.(03|06|09|12)\)", str(r["title"]))
+        if m and str(r["date"]) >= lim:
+            out.add((str(r["code"]).zfill(6), m.group(2), str(int(m.group(3)) // 3)))
+    return out
+
+
 def step_biz(st, meta, codes):
     """사업정보 — 정기보고서 원문의 부문별 매출·수주잔고·가동률·관련 표 (stkler/biz.py).
     원문 한 건이 DART에서 30초 안팎 걸린다(2026-12-12 실측) → 두 단계로 나눠 시총 큰 순으로 채운다.
@@ -1136,7 +1220,7 @@ STEPS = {
     "universe": step_universe, "snapshot": step_snapshot, "prices": step_prices, "flow": step_flow,
     "dart_q": step_dart_q, "biz": step_biz, "dart_fq": step_dart_fq, "dart_full": step_dart_full,
     "dart_holder": step_dart_holder, "dart_emp": step_dart_emp, "dart_holder_old": step_dart_holder_old,
-    "disclosure": step_disclosure, "dart_own": step_dart_own, "research": step_research, "news": step_news,
+    "disclosure": step_disclosure, "prelim": step_prelim, "dart_own": step_dart_own, "research": step_research, "news": step_news,
     "sector": step_sector, "market": step_market, "export": step_export,
 }
 

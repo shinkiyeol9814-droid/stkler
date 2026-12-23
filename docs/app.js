@@ -54,9 +54,9 @@
 
   // ---------------- 진행률: 시트 읽기마다 받은 바이트를 세고, 지난번 크기(localStorage stk:sz)를 분모로 쓴다
   const NET_NAMES = { universe: "종목 목록", company: "기업 데이터", screen: "지표 표", own: "주주·자사주", flow_s: "투자자별 매매",
-    biz: "사업보고서", market: "시장 지표", sector: "업종", disclosure: "공시", research: "리포트", news: "뉴스", signal: "투자신호" };
+    biz: "사업보고서", market: "시장 지표", sector: "업종", disclosure: "공시", prelim: "실적발표", research: "리포트", news: "뉴스", signal: "투자신호" };
   const NET_GUESS = { universe: 150e3, company: 40e3, screen: 2e6, own: 30e3, flow_s: 12e3, biz: 40e3, market: 400e3,
-    sector: 10e3, disclosure: 2e6, research: 400e3, news: 60e3, signal: 60e3 };      // 처음 읽을 때의 어림 크기(바이트)
+    sector: 10e3, disclosure: 2e6, prelim: 250e3, research: 400e3, news: 60e3, signal: 60e3 };      // 처음 읽을 때의 어림 크기(바이트)
   const net = { jobs: new Map(), seq: 0, sz: LS.get("sz", {}), tm: LS.get("tm", {}), hide: 0, tick: 0 };
   function netKey(range) {                    // 'company!C123' → 'company!C' (같은 꼴의 읽기끼리 크기를 기억)
     const [tab, a = ""] = range.split("!");
@@ -615,6 +615,29 @@
     co.Q = { k, d: out.map((r) => k.map((x) => r[x] ?? null)) };
   }
 
+  /** 잠정실적(prelim 탭)을 마지막 분기 뒤에 이어 붙인다 — 분기·사업보고서(DART) 값이 있으면 쓰지 않으므로 보고서가 반영되면 저절로 확정 값이 된다.
+   *  use가 'Y'인 것만(연결·별도와 지난해 값이 우리 재무와 맞는 것 — stkler/prelim.py settle). 4분기면 연간도 이어 붙인다. */
+  const nextQ = (p) => (p.slice(4) === "12" ? `${+p.slice(0, 4) + 1}03` : `${p.slice(0, 4)}${String(+p.slice(4) + 3).padStart(2, "0")}`);
+  const pKey = (r) => `${r.year}${String(r.q * 3).padStart(2, "0")}`;
+  const prelimOf = (code) => api("insight", { tab: "prelim" }).catch(() => []).then((r) => (r || []).filter((x) => x.code === code)
+    .sort((a, b) => (pKey(a) + (a.use || "") < pKey(b) + (b.use || "") ? 1 : -1)));      // 최근 분기가 먼저, 같은 분기면 쓸 수 있는 것이 먼저
+  function withPrelim(co, list) {
+    co.raw ||= { Q: co.Q, Y: co.Y };
+    const hit = co.raw.Q?.d?.length ? (list || []).filter((r) => r.use === "Y") : [], last = rows(co.raw.Q).slice(-1)[0]?.p;
+    const r = last && hit.find((x) => pKey(x) === nextQ(last)), key = r ? r.rcept_no : "";
+    if ((co.pvKey || "") === key) return;
+    co.Q = co.raw.Q; co.Y = co.raw.Y; delete co.Q0; co.pvKey = key;
+    if (!r) return;
+    const add = (t, o) => { const k = [...t.k, "pv"], all = [...rows(t), { ...o, pv: 1 }]; return { k, d: all.map((x) => k.map((c) => x[c] ?? null)) }; };
+    co.Q = add(co.Q, { p: pKey(r), revenue: r.revenue, op: r.op, np: r.np });
+    const y4 = rows(co.Q).filter((x) => x.p.slice(0, 4) === String(r.year));
+    if (r.q === 4 && y4.length === 4 && !rows(co.Y).some((x) => x.y === +r.year)) {
+      const tot = (k) => (y4.every((x) => x[k] != null) ? Math.round(y4.reduce((a, x) => a + x[k], 0) * 10) / 10 : null);
+      co.Y = add(co.Y, { y: +r.year, revenue: tot("revenue"), op: tot("op"), np: tot("np") });
+    }
+  }
+  const PV = "(잠정)";
+
   /** 재무 카드용 시계열 — 화면에서 고른 단위(분기·4분기 누적·연도). keys(분기로는 늦게 채워지는 항목)의 분기 값이 아직 없으면 연간으로 대신한다.
    *  .u 기간 이름, .yoy 전년 같은 때까지의 줄 수, .lag 평균 낼 직전 값까지의 줄 수, .lead 계산 뒤 잘라 낼 앞줄 수(more로 더 읽은 만큼) */
   function fin(co, keys, more = 0, unit = state.unit) {
@@ -643,10 +666,10 @@
 
     let out;
     if (unit === "Y") {
-      out = y.map((r) => ({ ...r, label: String(r.y), key: `${r.y}12` }));
+      out = y.map((r) => ({ ...r, label: `${r.y}${r.pv ? PV : ""}`, key: `${r.y}12` }));
       out = out.slice(-span);
     } else {
-      out = q.map((r) => ({ ...r, label: `${r.p.slice(2, 4)}.${r.p.slice(4, 6)}`, key: r.p }));
+      out = q.map((r) => ({ ...r, label: `${r.p.slice(2, 4)}.${r.p.slice(4, 6)}${r.pv ? PV : ""}`, key: r.p }));
       if (unit === "TTM") {
         out = out.map((r, i) => {
           const win = out.slice(Math.max(0, i - 3), i + 1);
@@ -671,7 +694,7 @@
       y = rows(co.N).filter((r) => r.freq === "Y" && !r.est)
         .map((r) => ({ y: +r.period.slice(0, 4), revenue: r.revenue, op: r.op, np: r.np, np_ctrl: r.np_ctrl, dps: r.dps }));
     }
-    return y.slice(-span).map((r) => ({ ...r, label: String(r.y), key: `${r.y}12` }));
+    return y.slice(-span).map((r) => ({ ...r, label: `${r.y}${r.pv ? PV : ""}`, key: `${r.y}12` }));
   }
 
   /** 월별 주가 + TTM 이익/자본으로 만든 PER·PBR·시총 */
@@ -918,6 +941,9 @@
     const body = $(".body", el);
     const has = (r) => o.series.some((s) => r[s.key] != null);
     let data = (o.data || []).filter(has);
+    // 잠정실적엔 매출·영업이익·순이익만 있다 — 앞 기간엔 있던 다른 항목이 비면 그 기간을 뺀다(반쪽짜리 막대가 그려진다)
+    data = data.filter((r, i) => !r.pv || !i || o.series.every((s) => r[s.key] != null || data[i - 1][s.key] == null || /^(revenue|op|np)$/.test(s.key)));
+    if (data.some((r) => r.pv)) el.insertAdjacentHTML("beforeend", `<div class="note">${PV} 회사가 공시한 잠정실적 — 분기·사업보고서가 나오면 확정 값으로 바뀝니다.</div>`);
     if (o.gaps && data.length) {                 // 시간 축: 처음~끝 사이의 빈 기간은 빈 칸으로 남긴다
       const all = o.data, a = all.indexOf(data[0]), b = all.indexOf(data[data.length - 1]);
       data = all.slice(a, b + 1);
@@ -965,7 +991,8 @@
       },
       series: ser.map((s, i) => {
         const color = s.color || c.s[i % 8];
-        const base = { name: s.name, data: data.map((r) => r[s.key] ?? null), itemStyle: { color }, yAxisIndex: two && s.right ? 1 : 0, z: s.type === "line" ? 3 : 2,
+        const pv = (r) => ({ value: r[s.key], ...(s.type === "line" ? { symbol: "emptyCircle", symbolSize: 9 } : { itemStyle: { opacity: .55, borderColor: color, borderWidth: 1.5, borderType: "dashed" } }) });      // 잠정은 옅은 점선 막대·빈 동그라미
+        const base = { name: s.name, data: data.map((r) => (r.pv && r[s.key] != null ? pv(r) : r[s.key] ?? null)), itemStyle: { color }, yAxisIndex: two && s.right ? 1 : 0, z: s.type === "line" ? 3 : 2,
           ...(s.fmt ? { tooltip: { valueFormatter: (v) => s.fmt(v) } } : {}) };
         if (s.type === "line") {
           return { ...base, type: "line", symbol: many ? "none" : "circle", symbolSize: 6, connectNulls: true,
@@ -1378,6 +1405,30 @@
     },
 
     // ---------------- 2026-12-13 추가 (비교표 '하' 항목)
+    earn: (g, co) => {                             // 최근 실적 발표(잠정) — 전년·직전 분기·컨센서스와 견준다
+      const el = document.createElement("div");
+      el.className = "card wide";
+      el.hidden = true;
+      g.appendChild(el);
+      prelimOf(co.code).then((list) => {
+        const r = list.find((x) => x.use === "Y") || list[0];
+        if (!r || !el.isConnected || Date.now() - new Date(ymd(r.date).replace(/\./g, "-")) > 130 * 864e5) return;
+        el.hidden = false;
+        const same = r.use === "Y", fin = rows(co.raw?.Q || co.Q).find((x) => x.p === pKey(r) && x.op != null), sure = same && fin;
+        const chg = (a, b) => { if (a == null || b == null) return "";
+          if (b <= 0 || a < 0) return `<span class="muted small">${b < 0 && a > 0 ? "흑자전환" : b > 0 && a < 0 ? "적자전환" : a < 0 && b < 0 ? "적자지속" : ""}</span>`;
+          const v = (a / b - 1) * 100; return `<span class="small ${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${fmt.n(v, 1)}%</span>`; };
+        const cell = (a, b) => `<td>${b == null ? "-" : `${fmt.eok(b)} ${chg(a, b)}`}</td>`;
+        const anyE = ["e_revenue", "e_op", "e_np"].some((k) => r[k] != null);
+        el.innerHTML = `<h3>${r.year}년 ${r.q}분기 실적 발표 <span class="badge">${sure ? "보고서로 확정됨" : "잠정"}</span></h3>
+          <div class="sub">${ymd(r.date)} 공시 · ${r.fs === "CFS" ? "연결" : "별도"} · 증감은 이번 잠정치 기준 · <a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${esc(r.rcept_no)}" target="_blank" rel="noopener">공시 원문</a></div>
+          <div class="tbl-wrap"><table class="data"><thead><tr><th>항목</th><th>잠정치</th>${sure ? "<th>확정치</th>" : ""}<th>지난해 같은 분기</th><th>직전 분기</th>${anyE ? "<th>증권사 예상</th>" : ""}</tr></thead><tbody>${
+          [["매출액", "revenue"], ["영업이익", "op"], ["순이익", "np"]].map(([n, k]) => `<tr><td>${n}</td><td><b>${r[k] == null ? "-" : fmt.eok(r[k])}</b></td>${sure ? `<td>${fin[k] == null ? "-" : fmt.eok(fin[k])}</td>` : ""}${cell(r[k], r[k + "_py"])}${cell(r[k], r[k + "_pq"])}${
+            anyE ? cell(k === "np" ? r.np_ctrl ?? r.np : r[k], r["e_" + k]) : ""}</tr>`).join("")}</tbody></table></div>
+          ${same ? "" : `<div class="note">${r.fs === "OFS" ? "별도 기준이라" : "이 사이트의 지난 실적과 기준이 달라"} 아래 그래프에는 넣지 않았습니다.</div>`}${anyE ? `<div class="note">증권사 예상은 공시 때의 분기 컨센서스이고, 순이익은 지배기업 몫끼리 견줍니다.</div>` : ""}`;
+        addCopy(el);
+      });
+    },
     news: async (g, co) => {                      // 이 종목의 공시 · 리포트 · 투자신호 (인사이트 탭을 종목코드로 거른다)
       const el = document.createElement("div");
       el.className = "card wide";
@@ -1832,7 +1883,7 @@
   };
 
   const LAYOUT = {
-    summary: [[null, ["news"]], ["재무정보", ["perf", "margin", "balance", "cash"]], ["펀더멘탈", ["roe", "growth", "debt"]], ["밸류에이션", ["band", "per", "pbr"]], ["주주환원", ["dps", "dyield"]], ["주식정보", ["price", "retTable"]], ["컨센서스", ["estimate"]]],
+    summary: [[null, ["earn", "news"]], ["재무정보", ["perf", "margin", "balance", "cash"]], ["펀더멘탈", ["roe", "growth", "debt"]], ["밸류에이션", ["band", "per", "pbr"]], ["주주환원", ["dps", "dyield"]], ["주식정보", ["price", "retTable"]], ["컨센서스", ["estimate"]]],
     "finance/is": [[null, ["perf", "margin", "cost", "costRatio", "costGrowth", "nonop", "otherPl", "isTable"]]],
     "finance/bs": [[null, ["assetMix", "assetLayout", "balance", "capVsBook", "eqMix", "borrow", "wc", "nwc", "bsTable"]]],
     "finance/cf": [[null, ["cash", "ccr", "capexDep", "capexRatio", "cfTable"]]],
@@ -2496,12 +2547,16 @@
     const fq = state.unit !== "Y" && sub !== "sim" && ["summary", "finance", "fundamental", "valuation", "return"].includes(tab) ? codeJson("fin_q", "D", code).catch(() => null) : null;
     const here = location.hash;
     state.odd = oddOf(code);
+    prelimOf(code);                              // 기업 데이터와 함께 받기 시작한다
     let co = state.cache.get(code);
     if (!co) {
       try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}</div>`; return; }
       if (!co) { view.innerHTML = `<div class="loading">아직 수집되지 않은 종목입니다. 다음 새벽 배치 후 다시 확인해 주세요.</div>`; return; }
       state.cache.set(code, co);
     }
+    const pre = await prelimOf(code);
+    if (location.hash !== here) return;
+    withPrelim(co, pre);
     if (fq && !co.Q0) {
       const F = await fq;
       if (location.hash !== here) return;        // 기다리는 사이 다른 화면으로 갔다

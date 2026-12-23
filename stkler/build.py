@@ -239,6 +239,13 @@ def build_all(st, codes=None, cache=None, fresh=()):
     ex, fx = export_index(read("export"), read("market"))
     targets = [c for c in uni if not codes or c in codes]
     side = side_data(st, codes)
+    pre = {}
+    if not codes:                                        # 신호는 전체 실행 때만 만든다
+        try:
+            for r in sorted(st.read("prelim"), key=lambda r: (r.get("use") == "Y", int(r["year"]), int(r["q"]))):
+                pre[str(r["code"]).zfill(6)] = r         # 쓸 수 있는 것 중 가장 최근 분기
+        except Exception as e:
+            print(f"!! build: prelim 못 읽음 — 잠정실적 신호가 빠진다: {e!r}")
     rows, srows, sig = [], [], []
     today = datetime.now(KST).strftime("%Y-%m-%d")
     for c in targets:
@@ -251,7 +258,7 @@ def build_all(st, codes=None, cache=None, fresh=()):
             sr = screen.row(obj, [{k: f(v) if k != "code" else v for k, v in r.items()} for r in emp.get(c, [])], side.get(c))
             sr["sector"] = sector.get(c)
             srows.append(sr)
-            sig += [{"date": today, "code": c, "name": obj.get("name"), **x} for x in signals(obj, sr)]
+            sig += [{"date": today, "code": c, "name": obj.get("name"), **x} for x in signals(obj, sr, pre.get(c))]
         except Exception as e:                           # 지표 한 종목이 깨져도 나머지는 만든다
             print(f"screen {c}: {e!r}")
     if codes:                                            # 일부 종목만: 그 줄만 바꾸고 나머지는 그대로 둔다

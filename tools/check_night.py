@@ -16,7 +16,7 @@ KST = timezone(timedelta(hours=9))
 REPO = "shinkiyeol9814-droid/stkler"
 SITE = "https://shinkiyeol9814-droid.github.io/stkler/"
 STEPS = ["universe", "snapshot", "prices", "flow", "dart_q", "biz", "dart_fq", "dart_full", "dart_holder", "dart_emp", "dart_holder_old",
-         "disclosure", "dart_own", "research", "news", "sector", "market", "export", "build", "outlier"]
+         "disclosure", "prelim", "dart_own", "research", "news", "sector", "market", "export", "build", "outlier"]
 FULL = {"universe": 2500, "flow": 2500, "build": 2500}      # 이 종목 수보다 적으면 이상
 
 
