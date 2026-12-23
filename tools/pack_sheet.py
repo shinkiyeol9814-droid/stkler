@@ -200,6 +200,14 @@ def do_outlier(st):
     for (item, kind), k in sorted(Counter((r["item"], r["kind"]) for r in rows).items()):
         some = [r for r in rows if r["item"] == item and r["kind"] == kind][:8]
         print(f"  {item} · {kind} {k}: " + ", ".join(f"{r['name']} {r['period']} x{r['ratio']:.4g}" for r in some))
+    for item in ("사업부문별 매출", "지역별 매출"):      # 원문을 찾아볼 종목 — 코드·기간·배율만(로그가 공개다)
+        by = {}
+        for r in rows:
+            if r["item"] == item:
+                by.setdefault(r["code"], []).append(f"{r['period']}x{r['ratio']:.3g}")
+        print(f"[{item}] {len(by)}종목")
+        for c, v in by.items():
+            print(f"  {c} " + " ".join(v))
 
 
 def do_screen(st):
