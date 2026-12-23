@@ -183,7 +183,7 @@ def backlog(txt):
     for tm in _TABLE.finditer(txt):
         block = tm.group(0)
         head = _txt(block)[:4000]
-        if not _BACKLOG_KW.search(head) or _NOT_ORDER.search(head):
+        if not _BACKLOG_KW.search(head) or (_NOT_ORDER.search(head) and not re.search(r"수주|납기|납품|도급|공사", head)):
             continue
         g = grid(block)
         col, start = _pick_column(g)
