@@ -542,7 +542,7 @@
   const SER = () => [1, 2, 3, 4, 5, 6, 7, 8].map((i) => css(`--s${i}`));
   const C = () => ({ s: SER(), up: css("--up"), down: css("--down"), text: css("--text"), text2: css("--text2"), line: css("--line"), muted: css("--muted"), surface: css("--surface"), surface2: css("--surface2") });
 
-  function disposeCharts() { state.charts.forEach((c) => c.dispose()); state.charts = []; }
+  function disposeCharts() { state.charts.forEach((c) => c.dispose()); state.charts = []; state.odd = null; }
 
   /**
    * card(container, {title, sub, data, x, series:[{name,key,type,color,stack,dashed,area}], fmt, note, wide})
@@ -562,6 +562,35 @@
     try { await navigator.clipboard.writeText(text); b.textContent = "복사됨"; } catch { b.textContent = "실패"; }
     setTimeout(() => (b.textContent = "복사"), 1500);
   });
+
+  /** 이상값(outlier 탭, stkler/outlier.py) — 혼자 튀는 값에 '확인 필요'를 붙인다. 값은 고치지 않고 그대로 그린다. */
+  const ODD_CARD = [                     // 항목 → 그 값을 그리는 카드 제목
+    ["수주잔고", /수주잔고/], ["사업부문별 매출", /^사업부문별 매출/], ["지역별 매출", /^지역별 매출/], ["연구개발비", /^연구개발비/],
+    ["분기 매출액", /^(실적( ·.*)?|연도별 분기 매출액|매출액 vs 자본.*)$/], ["연간 매출액", /^(실적( ·.*)?|매출액 vs 자본.*)$/],
+    ["자산총계", /^(자산 구성|총자산회전율.*)$/], ["자본총계", /^(자본 구성|매출액 vs 자본.*|BPS.*)$/],
+    ["직원 수", /^(직원 수|남녀 직원 수|직원 1인당.*)$/], ["평균급여", /^(직원 평균 급여|급여 총액|.*vs 직원 평균 급여)$/], ["임원 평균보수", /^임원 (보수 총액|평균 보수.*)$/],
+    ["발행주식수", /^발행주식수 추이$/], ["소액주주 수", /^소액주주 수$/]];
+  const ODD_UNIT = { "발행주식수": "주", "직원 수": "명", "소액주주 수": "명", "평균급여": "만원", "임원 평균보수": "만원" };
+  const oddVal = (item, v) => (ODD_UNIT[item] ? `${fmt.n(v)}${ODD_UNIT[item]}` : Math.abs(v) < 1 ? `${fmt.n(v, 4)}억` : fmt.eok(v));
+  const oddTimes = (r) => (r >= 1 ? `${fmt.n(r, r < 10 ? 1 : 0)}배` : `${fmt.n(1 / r, 1 / r < 10 ? 1 : 0)}분의 1`);
+  const oddText = (x) => `${x.period} ${x.item} ${oddVal(x.item, +x.value)} — ${/부문별|지역별/.test(x.item) ? "재무제표 매출" : "가까운 다른 기간"} ${oddVal(x.item, +x.near)}의 ${oddTimes(+x.ratio)}`;
+  const ODD_WHY = "회사가 보고서에 단위를 잘못 적었거나 이 사이트가 잘못 읽었을 수 있습니다. 실제로 크게 바뀐 값일 수도 있으니 DART 원문을 확인하세요.";
+  const oddOf = (code) => api("insight", { tab: "outlier" }).then((r) => (r || []).filter((x) => x.code === code)).catch(() => []);
+  function markOdd(el, title) {
+    state.odd?.then((list) => {
+      const hit = list.filter((x) => ODD_CARD.some(([k, re]) => k === x.item && re.test(title)));
+      if (hit.length && !el.querySelector(".odd-chip")) (el.querySelector("h3 .copy") || el.querySelector("h3")).insertAdjacentHTML(el.querySelector("h3 .copy") ? "beforebegin" : "beforeend",
+        `<span class="odd-chip" title="${esc(hit.map(oddText).join("\n"))}">! 확인 필요</span>`);
+    });
+  }
+  function oddBanner(view) {
+    state.odd.then((list) => {
+      const h = view.querySelector(".co-head");
+      if (!list.length || !h || h.querySelector(".odd")) return;
+      h.insertAdjacentHTML("beforeend", `<details class="odd"><summary>! 확인 필요한 값 ${list.length}개</summary>
+        <ul>${list.map((x) => `<li>${esc(oddText(x))}</li>`).join("")}</ul><p>${ODD_WHY}</p></details>`);
+    });
+  }
 
   /** 파이(도넛) 카드 — [[이름, 값], ...] */
   function pieCard(root, title, sub, items, f = fmt.eok) {
@@ -717,6 +746,7 @@
     el.className = "card";                       // 차트 카드는 모두 같은 크기(o.wide 무시 — 표 카드만 wide)
     el.innerHTML = `<h3>${esc(o.title)}</h3>${o.sub ? `<div class="sub">${esc(o.sub)}</div>` : ""}<div class="body"></div>${o.note ? `<div class="note">${esc(o.note)}</div>` : ""}`;
     root.appendChild(el);
+    markOdd(el, o.title);
     const body = $(".body", el);
     const has = (r) => o.series.some((s) => r[s.key] != null);
     let data = (o.data || []).filter(has);
@@ -2297,6 +2327,7 @@
     // 분기 전체 재무제표(현금흐름·매출원가·재고 등) — 재무를 쓰는 탭에서 분기·4분기 누적을 볼 때만
     const fq = state.unit !== "Y" && sub !== "sim" && ["summary", "finance", "fundamental", "valuation", "return"].includes(tab) ? codeJson("fin_q", "D", code).catch(() => null) : null;
     const here = location.hash;
+    state.odd = oddOf(code);
     let co = state.cache.get(code);
     if (!co) {
       try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}</div>`; return; }
@@ -2315,6 +2346,7 @@
       (subs ? `<div class="subtabs">${subs.map(([k, t]) => `<a class="${k === sub ? "on" : ""}" href="#/${code}/${tab}/${k}">${t}</a>`).join("")}</div>` : "") +
       controls(sub === "sim" ? "sim" : tab);
     showOnTab();
+    oddBanner(view);
     if (tab === "business") return business(view, co, sub);
     if (sub === "sim") {                       // 가치평가(밴드) — docs/valuation.js
       return window.STK_VAL(view, co, { fmt, esc, css, LS, echarts: EC, rows, charts: state.charts,

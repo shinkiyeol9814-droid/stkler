@@ -79,6 +79,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `stkler/build.py` | 원본 탭 → 종목별 JSON(`company` 탭) + 스크리너 표(`screen`) + 투자신호(`signal`) |
 | `stkler/screen.py` | 스크리너 지표 계산. **`COLS`가 screen 탭 헤더** |
 | `stkler/signals.py` | 투자신호 규칙 |
+| `stkler/outlier.py` | 이상값 점검 → `outlier` 탭. 아래 '이상값 점검' 참고 |
 | `stkler/trade.py` · `stkler/trade_items.py` | 관세청 품목별 수출(data.go.kr, `DATA_GO_KR_KEY`) · HS코드 ↔ 관련 종목 카탈로그(사용자의 stockapp2에서 옮김) |
 | `stkler/biz.py` | 사업정보: 정기보고서 원문(document.xml)에서 부문별 매출·수주잔고·가동률·관련 표. 수주잔고·가동률 해석은 사용자의 Stockapp `dart_fin.py`를 옮김 |
 | `stkler/insight.py` | 공시·리포트·뉴스·업종·지수·환율·경제지표 수집, 시장심리 지수 계산 |
@@ -123,7 +124,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 ## 배치 단계와 시각
 
 `batch.py --steps all` 순서: universe → snapshot → prices → flow → dart_q → biz → dart_fq → dart_full → dart_holder(최신 해) → dart_emp → dart_holder_old(지난 해) → disclosure → dart_own
-→ research(+target) → news → sector → market → export → build. (biz는 dart_q 다음 — 자기 몫 `BIZ_CALLS`(8,000회)를 먼저 쓴다. 새 보고서는 전날 공시 탭에서 찾는다)
+→ research(+target) → news → sector → market → export → build → outlier. (biz는 dart_q 다음 — 자기 몫 `BIZ_CALLS`(8,000회)를 먼저 쓴다. 새 보고서는 전날 공시 탭에서 찾는다)
 
 | 단계 | 하는 일 | 증분 규칙 |
 |---|---|---|
@@ -261,6 +262,13 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - 기간 수익률은 **월말 종가** 대비 현재가(일봉을 저장하지 않는다). 1주 수익률이 없는 이유.
 - 값이 없는 종목은 그 필터에서 빠진다(화면에 안내 문구).
 - 필터 상태·내 필터는 localStorage(`scr:*`). 서버에 저장하지 않는다.
+
+### 이상값 점검 (`stkler/outlier.py`, 2026-12-23)
+- build 뒤에 company·biz 탭을 읽어 혼자 튀는 값을 `outlier` 탭(code, name, item, period, value, near, ratio, kind, first)에 적는다. **값은 고치지 않는다.**
+  `first`는 처음 찾은 날 — 로그에는 새로 나온 것만 `새 이상값:` 줄로 찍고(보기 15개), `check_night.py`가 이것을 판정에 넣는다. 이 줄 꼴을 바꾸면 둘 다 고칠 것.
+- 규칙은 앞뒤끼리는 비슷한데(5배 안) 그 값만 크게 다른 것 + 부문·지역 매출 합이 재무제표 매출과 단위만큼 다른 것. 값이 옮겨 간 뒤 머무는 진짜 변화는 걸리지 않는다.
+  기술료·감자·액면분할처럼 실제로 튀는 항목(`UNIT_ONLY`)은 1,000배·100만 배 근처만. 규칙을 고치면 `sheet.yml` mode=outlier로 먼저 세어 볼 것(시트에 안 씀).
+- 화면은 app.js `ODD_CARD`가 항목 → 카드 제목으로 잇는다. **카드 제목이나 항목 이름을 바꾸면 이 표도 고칠 것.**
 
 ### 투자신호 (`stkler/signals.py`)
 - **숫자로 확인되는 사실만.** "~할 수 있는가?" 같은 전망·해석·매수 권유 문구를 넣지 말 것(화면에도 '권유 아님' 안내).

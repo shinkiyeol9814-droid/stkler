@@ -58,6 +58,22 @@
     }));
   }
 
+  /** 이상값(outlier 탭) — 종목별로 묶어 시가총액 큰 순. 열: code name item period value near ratio kind first */
+  function oddHtml(rows, uni, max = 100) {
+    if (!rows.length) return "";
+    const at = new Map(uni.map((u, i) => [u.c, i])), by = new Map();
+    for (const r of rows) { const c = pad(r[0]); by.set(c, [...(by.get(c) || []), r]); }
+    const list = [...by].sort((a, b) => (at.get(a[0]) ?? 1e9) - (at.get(b[0]) ?? 1e9));
+    const e = (s) => String(s ?? "").replace(/[&<>"]/g, (m) => `&#${m.charCodeAt(0)};`);
+    const x = (r) => { const v = +r[6]; return v >= 1 ? `${Math.round(v).toLocaleString("ko-KR")}배` : `${Math.round(1 / v).toLocaleString("ko-KR")}분의 1`; };
+    const last = rows.reduce((a, r) => (String(r[8]) > a ? String(r[8]) : a), "");
+    return `<section class="card"><h3>확인 필요한 값</h3>
+      <p class="muted small">다른 기간이나 재무제표와 견줘 혼자 크게 튀는 값 ${rows.length.toLocaleString("ko-KR")}개 · ${by.size.toLocaleString("ko-KR")}종목 · 새로 찾은 날 가운데 최근 ${e(last)}. 단위를 잘못 적거나 읽은 것이 많지만 실제로 바뀐 값도 섞여 있습니다.</p>
+      <details><summary>종목 보기 (시가총액 큰 순)</summary><div class="tbl-wrap"><table class="data dc-odd"><tbody>${list.slice(0, max).map(([c, rs]) => `<tr><td><a href="#/${c}">${e(rs[0][1])}</a></td>
+        <td>${rs.slice(0, 4).map((r) => `${e(r[2])} ${e(r[3])} <span class="muted">(${x(r)})</span>`).join("<br>")}${rs.length > 4 ? `<br><span class="muted">외 ${rs.length - 4}개</span>` : ""}</td></tr>`).join("")}</tbody></table></div>
+        ${list.length > max ? `<p class="muted small">외 ${list.length - max}종목</p>` : ""}</details></section>`;
+  }
+
   window.STK_PAGES = window.STK_PAGES || {};
   window.STK_PAGES.datacheck = async ({ view, api, esc, fmt, onAuth }) => {
     view.innerHTML = `<div class="ins fmap"><h2>데이터 점검</h2><div class="loading">시트에서 종목 목록을 세는 중…</div></div>`;
@@ -67,7 +83,7 @@
       try { return (await api("cols", { range })) || []; }
       catch (e) { if (onAuth(e)) throw new Error("다시 로그인해 주세요."); fails.push(range); return null; }      // 한 탭이 실패해도 나머지는 보여 준다
     };
-    const [setRows, latRows, mkt, meta] = await Promise.all([Promise.all(SETS.map((s) => get(s.range))), Promise.all(LATEST.map((s) => get(s.range))), get("market!A:H"), get("meta!A:B")]);
+    const [setRows, latRows, mkt, meta, oddRaw] = await Promise.all([Promise.all(SETS.map((s) => get(s.range))), Promise.all(LATEST.map((s) => get(s.range))), get("market!A:H"), get("meta!A:B"), api("cols", { range: "outlier!A:I" }).catch(() => null)]);
     if (!root.isConnected) return;                   // 세는 사이 다른 화면으로 옮겼다
     const body = (rows) => (rows || []).slice(1).filter((r) => r[0] !== "" && r[0] != null);
     const uni = body(setRows[0]).map((r) => ({ c: pad(r[0]), n: r[1], m: r[2], cap: +r[5] || 0, dart: !!r[6] })).sort((a, b) => b.cap - a.cap);
@@ -138,6 +154,7 @@
           ${MK.map((m) => `<td>${cell(s.res[m])}${s.res[m].old && s.res[m].st[0] === "갱신 늦음" ? `<div class="muted small">옛 값 ${fmt.n(s.res[m].old)}종목</div>` : ""}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`).join("")}
       <section class="card"><h3>시장 전체 데이터</h3><dl class="kv dc-kv">${LATEST.slice(1).map((s, i) => { const d = lastOf(latRows[i + 1], s.pick); return line(s.n, dot(d), late(d)); }).join("")}</dl></section>
+      ${oddHtml(body(oddRaw), uni)}
       <p class="muted small">요약재무·월별 주가·분기 재무·연간 재무제표는 자료가 있는지만 보고, 최근 달·분기까지 다 찼는지는 보지 않습니다.
         DART 항목은 고유번호가 없는 우선주 등 ${fmt.n(uni.filter((u) => !u.dart).length)}종목을 대상에서 뺐습니다. 신규 상장·스팩처럼 원래 자료가 없는 종목이 있어 ${ENOUGH * 100}% 이상이면 정상으로 봅니다.
         지수·공시는 ${dot(want)}까지 들어와야 정상으로 보며, 공휴일은 구분하지 못해 '확인 필요'로 나올 수 있습니다.</p>`;

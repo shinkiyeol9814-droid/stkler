@@ -16,7 +16,7 @@ KST = timezone(timedelta(hours=9))
 REPO = "shinkiyeol9814-droid/stkler"
 SITE = "https://shinkiyeol9814-droid.github.io/stkler/"
 STEPS = ["universe", "snapshot", "prices", "flow", "dart_q", "biz", "dart_fq", "dart_full", "dart_holder", "dart_emp", "dart_holder_old",
-         "disclosure", "dart_own", "research", "news", "sector", "market", "export", "build"]
+         "disclosure", "dart_own", "research", "news", "sector", "market", "export", "build", "outlier"]
 FULL = {"universe": 2500, "flow": 2500, "build": 2500}      # 이 종목 수보다 적으면 이상
 
 
@@ -72,6 +72,10 @@ def check_log(lines, day):
         out.append(tot.group(0))
     if quit_ or fails > 50:
         bad.append(f"DART 연결 끊김: 못 받은 요청 {fails}건" + (" · 회복되지 않아 남은 DART 단계를 넘김" if quit_ else "") + " — 다음 배치가 다시 받음")
+    odd = [ln.strip()[len("새 이상값: "):] for ln in lines if ln.strip().startswith("새 이상값: ")]      # 전부가 아니라 새로 나온 것만 알린다
+    if odd:
+        m = next((m for ln in lines for m in [re.match(r"outlier: .*새로 (\d+)건", ln)] if m), None)
+        bad.append(f"새로 튀는 값 {m.group(1) if m else len(odd)}건: " + " / ".join(odd[:8]) + (" 외" if len(odd) > 8 else ""))
     miss = [s for s in STEPS if s not in seen]
     if miss:
         bad.append(f"돌지 않은 단계: {', '.join(miss)}")
