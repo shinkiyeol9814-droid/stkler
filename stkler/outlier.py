@@ -6,14 +6,17 @@
 규칙 둘
   spike: 앞뒤 값끼리는 비슷한데(NEAR배 안) 그 값만 양쪽보다 R배 넘게 크거나 작다. 최신 값은 뒤가 없으니 앞 두 값과 견준다.
          큰 계약·합병처럼 값이 옮겨 간 뒤 그대로 머무는 변화는 앞뒤가 비슷하지 않아 걸리지 않는다.
-  sum  : 사업부문·지역 매출의 합이 같은 기간 재무제표 매출과 SUM_R배 넘게 다르다(보고서 전체의 단위를 잘못 읽으면 spike로는 안 보인다).
+         첫 값은 앞이 없어 분할·지주사 전환으로 바뀐 것과 구분되지 않으므로 단위 오류로 보이는 배율만 남긴다.
+  sum  : 사업부문·지역 매출의 합이 같은 기간 재무제표 매출과 단위만큼 다르거나 SUM_R배 넘게 크다(보고서 전체의 단위를 잘못 읽으면 spike로는 안 보인다).
+         합이 조금 작은 것은 자회사 하나의 표만 실린 보고서라 뺀다(SK).
 """
 import json
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 NEAR = 5
-SUM_R = 20
+SUM_R = 100
+UNIT_ONLY = {"분기 매출액", "연간 매출액", "자본총계", "발행주식수"}   # 기술료 수익·감자·액면분할처럼 진짜로 크게 바뀌는 항목 — 단위 오류로 보이는 배율만 남긴다
 # 항목: (배율 R, 이보다 작은 값끼리는 보지 않음)
 RULES = {
     "수주잔고": (50, 10), "분기 매출액": (20, 10), "연간 매출액": (10, 10), "자산총계": (10, 50), "자본총계": (20, 50),
@@ -39,7 +42,8 @@ def spikes(series, R, floor):
             continue
         ref = (a * b) ** 0.5
         if min(v / a, v / b) >= R or max(v / a, v / b) <= 1 / R:
-            out.append((p, v, ref, v / ref))
+            if i or _unit(v / ref):
+                out.append((p, v, ref, v / ref))
     return out
 
 
@@ -68,7 +72,9 @@ def find(co, biz):
     out = []
     for item, s in S.items():
         for p, v, ref, r in spikes(s, *RULES[item]):
-            out.append({"item": item, "period": p, "value": v, "near": round(ref, 1), "ratio": round(r, 4), "kind": "단위" if _unit(r) else "튐"})
+            if item in UNIT_ONLY and not _unit(r):
+                continue
+            out.append({"item": item, "period": p, "value": v, "near": round(ref, 1), "ratio": float(f"{r:.4g}"), "kind": "단위" if _unit(r) else "튐"})
     # 부문·지역 매출 합 ↔ 재무제표 매출(그 해 누적)
     cum = {}
     for q in Q:
@@ -84,8 +90,8 @@ def find(co, biz):
             if not rev or rev < 10 or not tot or tot <= 0:
                 continue
             r = tot / rev
-            if r >= SUM_R or r <= 1 / SUM_R:
-                out.append({"item": item, "period": p, "value": round(tot, 1), "near": round(rev, 1), "ratio": round(r, 4), "kind": "단위" if _unit(r) else "합계 다름"})
+            if r >= SUM_R or _unit(r):
+                out.append({"item": item, "period": p, "value": round(tot, 1), "near": round(rev, 1), "ratio": float(f"{r:.4g}"), "kind": "단위" if _unit(r) else "합계 다름"})
     return out
 
 
