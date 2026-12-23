@@ -90,7 +90,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `docs/app.js` | 데이터 계층(Sheets API), 로그인(GIS 토큰), 라우터, 기업 화면(탭·카드·차트), 검색, 테마, 버전 이력 |
 | `docs/screener.js` | 스크리너 화면 — `window.STK_PAGES.screener` |
 | `docs/insight.js` | 인사이트 화면 — `window.STK_PAGES.insight` |
-| `docs/compare.js` · `docs/portfolio.js` | 기업비교(`#/compare/{코드,…}`, 최대 5개 — localStorage `stk:cmp`) · 포트폴리오(`#/portfolio`, 보유 수량·평단 — localStorage `stk:pf`, 시세는 screen 탭) |
+| `docs/compare.js` | 기업비교(`#/compare/{코드,…}`, 최대 5개 — localStorage `stk:cmp`). 포트폴리오 화면은 사용자 요청으로 뺐다(2026-12-23) — 다시 넣지 말 것 |
 | `tools/probe_own.py` | 주주·자사주·공급계약 수집 시험(`probe.yml` 입력 `mode=own`/`own-raw`, `dump`=계정 이름 정규식) |
 | `docs/featuremap.js` | ETC > 기능맵(`#/featuremap`, 임시) — 비교 서비스 이름은 'B사'로만 적는다(공개 리포). 기능을 더하면 `ROWS`의 상태도 고칠 것. 항목 이름(앞 세 값)이 메모 키라 바꾸지 말고, 꼭 옮겨야 하면 `MOVED`에 옛 키 → 새 키를 적는다. 메모는 localStorage `stk:fmap:memo`, 사용자가 '메모 복사' 글을 붙여 넣으면 그 요청대로 구현 |
 | `docs/datacheck.js` | ETC > 데이터 점검(`#/datacheck`) — 탭마다 코드·날짜 열만 읽어(`api("cols")`, 사본 없음) 코스피·코스닥별로 들어온 종목 수·빠진 종목을 센다. 탭·열 순서를 바꾸면 `SETS`의 범위도 고칠 것. 대조는 `sheet.yml` mode=check(집계 수만 찍는다) |
@@ -101,7 +101,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + Heartbeat(status.json 커밋) |
 | `.github/workflows/insight.yml` | 평일 KST 08:30·12:30·16:30·19:30 인사이트 단계 + universe(현재가·등락을 낮에도 갱신) |
 | `.github/workflows/price.yml` | 평일 장중 현재가·등락·시가총액만(`--steps price`, 1분 안). 시트를 쓰는 다른 실행이 있으면 건너뛴다 |
-| `worker/price.js` | 실시간 시세 중계(Cloudflare Worker `stkler-price`, 2026-12-23). 한국투자증권 API로 **시세 조회만** 한다 — 주문·계좌 API를 넣지 말 것(같은 키로 주문도 된다). 비밀값(`KIS_APP_KEY`·`KIS_APP_SECRET`·`ALLOW_EMAIL`)과 KV 바인딩은 Cloudflare에만. 자동 배포가 아니다: 고치면 사용자가 Cloudflare 편집 화면에 붙여 넣는다. 설정 점검은 `/health`(값 없이 되는지만) |
+| `worker/price.js` | 실시간 시세 중계 + 계정별 저장(`/prefs`) (Cloudflare Worker `stkler-price`, 2026-12-23). 한국투자증권 API로 **시세 조회만** 한다 — 주문·계좌 API를 넣지 말 것(같은 키로 주문도 된다). 비밀값(`KIS_APP_KEY`·`KIS_APP_SECRET`·`ALLOW_EMAIL`)과 KV 바인딩은 Cloudflare에만. 자동 배포가 아니다: 고치면 사용자가 Cloudflare 편집 화면에 붙여 넣는다. 설정 점검은 `/health`(값 없이 되는지만) |
 | `.github/workflows/scheduler.yml` | cron-job.org의 `tick`을 받아 KST 시각으로 nightly·insight를 깨운다 |
 
 ---
@@ -268,7 +268,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - TTM = 최근 4개 분기 합(DART). DART가 없으면 네이버 분기 4개, 그것도 없으면 네이버 최근 연간. 성장률은 1년 전 TTM과 비교.
 - 기간 수익률은 **월말 종가** 대비 현재가(일봉을 저장하지 않는다). 1주 수익률이 없는 이유.
 - 값이 없는 종목은 그 필터에서 빠진다(화면에 안내 문구).
-- 필터 상태·내 필터는 localStorage(`scr:*`). 서버에 저장하지 않는다.
+- 필터 상태는 localStorage(`scr:*`). 내 필터(`scr:saved`)만 계정별로 저장한다(아래 '계정별 저장').
 
 ### 이상값 점검 (`stkler/outlier.py`, 2026-12-23)
 - build 뒤에 company·biz 탭을 읽어 혼자 튀는 값을 `outlier` 탭(code, name, item, period, value, near, ratio, kind, first)에 적는다. **값은 고치지 않는다.**
@@ -354,9 +354,13 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   `watchPrice()`가 1분마다 `universe!I2`(갱신 시각) 한 칸을 읽어 달라졌을 때만 목록을 다시 받고, 스크리너는 `stk:price` 이벤트로 표만 다시 그린다.
   장 시작 전 네이버는 전 종목 등락을 0으로 준다 → `batch._keep_before_open`이 앞 값을 둔다. 네이버 API는 다른 사이트의 브라우저 요청을 403으로 막아 화면에서 직접 못 부른다.
 - **실시간 시세(v1.42):** `pollLive()`가 평일 09:00~15:40에 5초마다 `CFG.PRICE_URL`(worker/price.js)을 불러 `live`에 두고 `applyLive()`가 universe에 덮는다(1분 지난 값은 안 쓴다).
-  대상은 보고 있는 종목·관심기업·포트폴리오·상단 칩(최대 90종목)뿐 — 스크리너는 장중 배치 값. 화면은 `stk:live` 이벤트로 **숫자만** 바꾼다(차트·입력 중인 칸은 그대로).
+  대상은 보고 있는 종목·관심기업·상단 칩(최대 90종목)뿐 — 스크리너는 장중 배치 값. 화면은 `stk:live` 이벤트로 **숫자만** 바꾼다(차트·입력 중인 칸은 그대로).
   401·403이면 이번 로그인 동안 다시 묻지 않고, 그 밖의 실패는 30초~5분 쉰다. 로컬 미리보기는 `docs/local/quote.json`(`{"q":{"005930":[가격, 등락]}}`)을 읽는다.
   시세를 볼 수 있는 계정은 Cloudflare의 `ALLOW_EMAIL`(시트 공유와 별개). 증권사 약관상 다른 사람에게 보여도 되는지 확인하지 못했으니 본인 계정만 둘 것.
+- **계정별 저장(2026-12-23):** 관심기업(`watch`)·희망가(`wish`)·내 필터(`scr:saved`)를 Cloudflare KV `pref:{구글 sub 해시}`에 둔다. 데이터 시트를 읽을 수 있는 계정이면 된다(시세용 `ALLOW_EMAIL`과 별개).
+  화면은 늘 localStorage를 쓰고 `syncPrefs()`가 뒤에서 맞춘다 — 로그인 직후, `LS.set` 뒤 1.5초, 화면으로 돌아왔을 때(1분 지났으면). 저장할 키를 늘리려면 app.js `SYNC`와 worker `prefs()`의 검사 둘 다 고칠 것.
+  `stk:sync`의 base(마지막으로 맞춘 값)와 견줘 **여기서 더한 것·지운 것만** 서버 값에 얹는다. KV는 늦게 퍼져 옛 값을 줄 수 있어 `t`가 뒤로 가면 base를 쓴다. 다른 계정으로 로그인하면 섞지 않고 바꾼다.
+  이 값들은 `LS.set`으로만 고칠 것(직접 localStorage에 쓰면 서버로 안 간다). KV 무료 한도는 하루 쓰기 1,000번이라 자주 바뀌는 값은 넣지 말 것.
 - 데이터 읽기는 `api(action)` 한 곳으로: `universe`, `company`, `screen`(세션 1회), `insight`(탭별 10분 캐시).
 - 로컬 미리보기: `?local`이면 로그인 없이 `docs/local/*.json`을 읽는다(인사이트는 `insight_{탭}.json`).
 - **수급·급증:** kosdaq-surge 페이지를 iframe으로 띄운다 — `…/kosdaq-surge/?embed=1&theme=dark|light#{flow|inst}`.

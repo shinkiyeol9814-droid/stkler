@@ -1,17 +1,18 @@
-// Stkler 실시간 시세 중계 (Cloudflare Worker `stkler-price`) — 한국투자증권 Open API에서 현재가만 읽어 준다.
+// Stkler 서버 (Cloudflare Worker `stkler-price`) — ① 한국투자증권 Open API에서 현재가만 읽어 준다 ② 관심기업 등을 구글 계정별로 저장한다.
 // 이 파일은 공개 리포에 있다. 비밀값은 Cloudflare의 Settings > Variables and Secrets에만 둔다.
 //   KIS_APP_KEY, KIS_APP_SECRET : 증권사 키 (Secret)
 //   ALLOW_EMAIL                 : 시세를 볼 수 있는 구글 계정(쉼표로 여러 개, Secret). 비어 있으면 아무도 못 본다
-//   KV                          : KV 바인딩 — 접근 토큰(하루짜리)을 둔다. 발급할 때마다 알림톡이 가고 1분에 한 번만 되므로 다시 쓴다
+//   KV                          : KV 바인딩 — 계정별 설정(pref:…)과 증권사 접근 토큰(하루짜리)을 둔다. 발급할 때마다 알림톡이 가고 1분에 한 번만 되므로 다시 쓴다
 // 주문·계좌 API는 넣지 말 것. 부르는 주소는 아래 토큰 발급과 관심종목 시세조회 둘뿐이다.
 const KIS = "https://openapi.koreainvestment.com:9443";
 const CLIENT_ID = "564360495264-alfmol6esk5l7jst999mrirrv7em5d63.apps.googleusercontent.com";
 const ORIGINS = ["https://shinkiyeol9814-droid.github.io", "http://localhost:8000"];
+const SHEET = "1Tr4rqxK_NXzPxQA257FwqL053rIiRJITvw1kEsc6Pz4";      // 데이터 시트(docs/config.js) — 읽을 수 있는 계정만 설정을 저장한다
 const MAX = 30;                       // 한 번에 조회할 수 있는 종목 수(증권사 한도)
 
 let token = null;                     // {t, exp}
 let issuing = null, failedAt = 0;
-const users = new Map();              // 로그인 토큰 해시 → {ok, exp}
+const users = new Map();              // 로그인 토큰 해시 → {ok, id, sheet, exp}
 const quotes = new Map();             // 종목코드 → {at, v} — 여러 탭이 함께 불러도 증권사에는 한 번만
 
 const val = (x) => String(x || "").replace(/^\uFEFF/, "").trim();
@@ -74,20 +75,48 @@ async function quote(env, codes) {
 }
 
 /** 이 사이트에서 로그인한 허용 계정인지 — 다른 앱이 받은 구글 토큰은 aud가 달라 막힌다. */
-async function allowed(req, env) {
+async function user(req, env) {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!t) throw new Fail(401, "login");
-  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const hit = users.get(h);
-  if (hit && hit.exp > Date.now()) { if (hit.ok) return; throw new Fail(403, "not_allowed"); }
+  const h = await sha(t), hit = users.get(h);
+  if (hit && hit.exp > Date.now()) return hit;
   const r = await fetch("https://oauth2.googleapis.com/tokeninfo", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ access_token: t }) });
   if (!r.ok) throw new Fail(401, "login");
   const i = await r.json();
   const list = val(env.ALLOW_EMAIL).toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
-  const ok = i.aud === CLIENT_ID && String(i.email_verified) === "true" && list.includes(String(i.email || "").toLowerCase());
+  if (i.aud !== CLIENT_ID || !i.sub) throw new Fail(403, "not_allowed");
+  const u = { t, id: (await sha(`stkler:${i.sub}`)).slice(0, 32), sheet: null, exp: Date.now() + Math.min(600, +i.expires_in || 0) * 1000,
+    ok: String(i.email_verified) === "true" && list.includes(String(i.email || "").toLowerCase()) };
   if (users.size > 500) users.clear();
-  users.set(h, { ok, exp: Date.now() + Math.min(600, +i.expires_in || 0) * 1000 });
-  if (!ok) throw new Fail(403, "not_allowed");
+  users.set(h, u);
+  return u;
+}
+const sha = async (x) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/** 계정별 설정 — 데이터 시트를 공유받은 계정만. GET {who, t, d} / PUT 본문 {watch, wish, saved} → {who, t} */
+async function prefs(req, env) {
+  const u = await user(req, env);
+  if (u.sheet == null) {
+    const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/universe!A1`, { headers: { authorization: `Bearer ${u.t}` } });
+    if (!r.ok && ![401, 403, 404].includes(r.status)) throw new Fail(502, "sheet");
+    u.sheet = r.ok;
+  }
+  if (!u.sheet) throw new Fail(403, "not_allowed");
+  if (!env.KV) throw new Fail(503, "kv");
+  const key = `pref:${u.id}`;
+  if (req.method === "GET") {
+    const v = await env.KV.get(key, "json");
+    return { who: u.id, t: v?.t || 0, d: v?.d || {} };
+  }
+  const raw = await req.text();
+  if (raw.length > 100000) throw new Fail(413, "too_big");
+  let b;
+  try { b = JSON.parse(raw); } catch { throw new Fail(400, "bad_json"); }
+  const map = (x) => x && typeof x === "object" && !Array.isArray(x);
+  if (!map(b) || !Array.isArray(b.watch) || b.watch.length > 1000 || !b.watch.every((c) => /^[0-9A-Z]{6}$/.test(c)) || !map(b.wish) || !map(b.saved)) throw new Fail(400, "bad_prefs");
+  const t = Date.now();
+  await env.KV.put(key, JSON.stringify({ t, d: { watch: b.watch, wish: b.wish, saved: b.saved } }));
+  return { who: u.id, t };
 }
 
 /** 설정 점검 — 값은 내보내지 않고 되는지만. 누구나 부를 수 있어 결과를 1분 동안 다시 쓴다. */
@@ -113,13 +142,14 @@ export default {
     if (ORIGINS.includes(origin)) headers["access-control-allow-origin"] = origin;
     const send = (o, status = 200) => new Response(JSON.stringify(o), { status, headers });
     if (req.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { ...headers, "access-control-allow-headers": "authorization", "access-control-allow-methods": "GET", "access-control-max-age": "86400" } });
+      return new Response(null, { status: 204, headers: { ...headers, "access-control-allow-headers": "authorization", "access-control-allow-methods": "GET, PUT", "access-control-max-age": "86400" } });
     }
-    if (req.method !== "GET") return send({ error: "method" }, 405);
+    if (req.method !== "GET" && !(req.method === "PUT" && url.pathname === "/prefs")) return send({ error: "method" }, 405);
     try {
+      if (url.pathname === "/prefs") return send(await prefs(req, env));
       if (url.pathname === "/health") return send(await check(env));
       if (url.pathname === "/quote") {
-        await allowed(req, env);
+        if (!(await user(req, env)).ok) throw new Fail(403, "not_allowed");
         const codes = [...new Set((url.searchParams.get("codes") || "").split(","))].filter((c) => /^[0-9A-Z]{6}$/.test(c)).slice(0, MAX);
         return send({ at: Date.now(), q: codes.length ? await quote(env, codes) : {} });
       }

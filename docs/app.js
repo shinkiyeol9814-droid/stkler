@@ -8,9 +8,10 @@
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const SYNC = { watch: "watch", wish: "wish", "scr:saved": "saved" };      // 계정별로 저장하는 값(이 브라우저 키 → 서버 이름). 아래 '계정별 저장'
   const LS = {
     get: (k, d) => { try { return JSON.parse(localStorage.getItem("stk:" + k)) ?? d; } catch { return d; } },
-    set: (k, v) => localStorage.setItem("stk:" + k, JSON.stringify(v)),
+    set: (k, v) => { localStorage.setItem("stk:" + k, JSON.stringify(v)); if (Object.hasOwn(SYNC, k)) pushSoon(); },
   };
 
   const TABS = [
@@ -267,7 +268,7 @@
     applyLive();                                // 방금 받은 실시간 값이 시트 값보다 새롭다
     const [, page] = location.hash.split("/");
     renderRecent(page);
-    if (!page || page === "watch" || page === "portfolio") redraw(location.hash);
+    if (!page || page === "watch") redraw(location.hash);
     drawHead(page);
     window.dispatchEvent(new Event("stk:price"));       // 스크리너가 받아 표만 다시 그린다
   }
@@ -280,7 +281,7 @@
     showUpdated(co);
   }
 
-  // ---- 실시간 시세(worker/price.js) — 보고 있는 종목·관심기업·포트폴리오·상단 칩만. 안 되면 장중 배치 시세 그대로
+  // ---- 실시간 시세(worker/price.js) — 보고 있는 종목·관심기업·상단 칩만. 안 되면 장중 배치 시세 그대로
   const LIVE_MS = 5000;
   const live = new Map();                       // 코드 → {price, chg, at}
   let liveBusy = false, liveWait = 0, liveFails = 0, liveOff = null;
@@ -307,7 +308,7 @@
   }
   function liveCodes() {
     const [, page] = location.hash.split("/");
-    const main = page === "watch" ? LS.get("watch", []) : page === "portfolio" ? LS.get("pf", []).map((h) => h.code) : /^[0-9A-Z]{6}$/.test(page || "") ? [page] : [];
+    const main = page === "watch" ? LS.get("watch", []) : /^[0-9A-Z]{6}$/.test(page || "") ? [page] : [];
     return [...new Set([...main, ...LS.get("recent", []).slice(0, 5).map((x) => x.code)])].slice(0, 90);
   }
   async function pollLive() {
@@ -332,12 +333,72 @@
       if (changed) renderRecent(page);
       if (changed) drawHead(page);
       else if (state.cache.get(page) && document.querySelector(".co-head")) showUpdated(state.cache.get(page));
-      if (page === "watch" || page === "portfolio") window.dispatchEvent(new Event("stk:live"));
+      if (page === "watch") window.dispatchEvent(new Event("stk:live"));
     } catch { liveWait = Date.now() + Math.min(300000, 30000 * ++liveFails); }      // 잠깐 쉬었다 다시
     finally { liveBusy = false; }
   }
   setInterval(pollLive, LIVE_MS);
   window.addEventListener("hashchange", () => setTimeout(pollLive, 300));
+
+  // ---- 계정별 저장(worker/price.js의 /prefs) — 관심기업·희망가·내 필터를 구글 계정마다 두어 어느 기기에서나 같게 한다.
+  // 화면은 늘 이 브라우저 값(localStorage)을 쓰고, 뒤에서 서버와 맞춘다. 서버가 안 되면 예전처럼 이 브라우저에만 남는다.
+  // sync:base = 지난번에 서버와 맞춘 값. 이것과 견줘 '여기서 더한 것·지운 것'만 서버 값에 얹으므로 두 기기에서 고쳐도 서로 지우지 않는다.
+  let pushTimer = null, syncBusy = false, syncAgain = false, syncedAt = 0;
+  const pushSoon = () => { clearTimeout(pushTimer); pushTimer = setTimeout(syncPrefs, 1500); };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function merge3(base, mine, theirs) {
+    if (Array.isArray(mine) || Array.isArray(theirs) || Array.isArray(base)) {         // 목록: 여기서 지운 것을 빼고, 여기서 더한 것을 앞에
+      const b = new Set(base || []), m = new Set(mine || []), t = (theirs || []).filter((x) => m.has(x) || !b.has(x));
+      return [...(mine || []).filter((x) => !b.has(x) && !t.includes(x)), ...t];
+    }
+    const out = {};
+    for (const k of new Set([...Object.keys(theirs || {}), ...Object.keys(mine || {})])) {
+      const v = same(mine?.[k], base?.[k]) ? theirs?.[k] : mine?.[k];                  // 여기서 안 고쳤으면 서버 값
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  async function syncPrefs() {
+    if (!CFG.PRICE_URL || CFG.API_URL === "local" || !state.token) return;
+    if (syncBusy) { syncAgain = true; return; }
+    syncBusy = true;
+    const token = state.token, headers = { Authorization: `Bearer ${token.access_token}` };
+    try {
+      const r = await fetch(`${CFG.PRICE_URL}/prefs`, { headers, cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!r.ok || state.token !== token) return;
+      const got = await r.json();
+      if (!got.who) return;                     // 계정을 모르는 응답으로 목록을 바꾸지 않는다
+      const old = LS.get("sync", null), other = old && old.who !== got.who;       // 다른 계정이 쓰던 브라우저면 그 목록을 섞지 않고 바꾼다
+      const base = !old || other ? {} : old.base;
+      const theirs = !other && old && got.t < old.t ? old.base : got.d || {};           // 서버 사본이 늦게 퍼져 옛 값이 온 것 — 마지막으로 맞춘 값을 쓴다
+      const next = {};
+      let changed = false;
+      for (const [k, name] of Object.entries(SYNC)) {
+        const mine = other ? undefined : LS.get(k, undefined);
+        next[name] = merge3(base[name], mine, theirs[name] ?? (name === "watch" ? [] : {}));
+        if (!same(LS.get(k, name === "watch" ? [] : {}), next[name])) {
+          localStorage.setItem("stk:" + k, JSON.stringify(next[name]));
+          changed = true;
+        }
+      }
+      LS.set("sync", { who: got.who, t: Math.max(got.t || 0, other ? 0 : old?.t || 0), base: theirs });
+      if (changed) prefsChanged();
+      if (!Object.keys(next).every((n) => same(next[n], theirs[n] ?? (n === "watch" ? [] : {})))) {
+        const p = await fetch(`${CFG.PRICE_URL}/prefs`, { method: "PUT", headers, body: JSON.stringify(next), signal: AbortSignal.timeout(10000) });
+        if (!p.ok || state.token !== token) return;
+        LS.set("sync", { who: got.who, t: (await p.json()).t, base: next });
+      }
+      syncedAt = Date.now();
+      window.dispatchEvent(new Event("stk:synced"));
+    } catch { /* 연결이 안 되면 이 브라우저 값으로 계속 — 다음에 다시 맞춘다 */ }
+    finally { syncBusy = false; if (syncAgain) { syncAgain = false; pushSoon(); } }
+  }
+  function prefsChanged() {                     // 다른 기기에서 바꾼 것이 들어왔다
+    const [, page] = location.hash.split("/"), star = document.querySelector("[data-star]");
+    if (star) star.classList.toggle("on", LS.get("watch", []).includes(star.dataset.star));
+    if (!page || page === "watch") redraw(location.hash);
+  }
+  const syncNote = () => (syncedAt ? "계정에 저장됨 — 다른 기기에서도 보입니다" : "이 브라우저에 저장됨");
 
   /** 화면에 적을 시세 시각. 종목(들)이 모두 실시간이면 '실시간 시:분:초'. */
   const priceLabel = (codes = []) => {
@@ -351,7 +412,7 @@
     return (rows || []).map((r) => { const x = u.get(r.code); return x && x[4] != null ? { ...r, price: x[4], chg: x[5], mktcap: x[3] || r.mktcap } : r; });
   }
   setInterval(keepWarm, 60000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { lastUse = Date.now(); keepWarm(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { lastUse = Date.now(); keepWarm(); if (Date.now() - syncedAt > 60000) syncPrefs(); } });
 
   async function api(action, params = {}) {
     if (CFG.API_URL === "local") {
@@ -477,6 +538,7 @@
     $("#login").hidden = true;
     $("#app").hidden = false;
     pruneCopies();
+    syncPrefs();
     const cached = LS.get("universe", null)?.rows || [];
     state.universe = cached;
     state.priceAt = LS.get("universe", null)?.at || "";
@@ -2537,7 +2599,7 @@
     draw();
   }
 
-  /** 관심기업 — 지표 표 + 매수/매도 희망가(이 브라우저에만 저장) */
+  /** 관심기업 — 지표 표 + 매수/매도 희망가 */
   async function showWatch() {
     const watch = LS.get("watch", []);
     const view = $("#view");
@@ -2548,7 +2610,7 @@
     if (location.hash.split("/")[1] !== "watch") return;
     let by = Object.fromEntries(scr.map((r) => [r.code, r]));
     const uni = Object.fromEntries(state.universe.map((u) => [u[0], u]));
-    const wish = LS.get("wish", {});
+    let wish = LS.get("wish", {});
     const COLS = [["price", "현재가", (v) => fmt.n(v)], ["chg", "등락", (v) => fmt.pct(v, 2)], ["mktcap", "시가총액", fmt.eok], ["roe", "ROE", fmt.pct],
       ["opm", "영업이익률", fmt.pct], ["npm", "순이익률", fmt.pct], ["rev_g", "매출 성장", fmt.pct], ["op_g", "영업이익 성장", fmt.pct],
       ["per", "PER", (v) => fmt.n(v, 1)], ["fper", "fPER", (v) => fmt.n(v, 1)], ["pbr", "PBR", (v) => fmt.n(v, 2)], ["dps", "DPS", (v) => fmt.n(v)], ["dyield", "배당수익률", fmt.pct]];
@@ -2562,7 +2624,7 @@
           <td><input class="wish" data-k="sell" value="${w.sell ?? ""}" placeholder="-"></td><td class="${ud(gap(w.sell, price))}">${fmt.pct(gap(w.sell, price))}</td></tr>`;
     }).join("");
     const draw = () => {
-      view.innerHTML = `<div class="home"><h2>관심기업 <span class="muted small">${watch.length}개 · 희망가는 이 브라우저에만 저장 · <span id="wAt">${esc(priceLabel(watch))}</span></span></h2>
+      view.innerHTML = `<div class="home"><h2>관심기업 <span class="muted small">${watch.length}개 · <span id="wSync">${syncNote()}</span> · <span id="wAt">${esc(priceLabel(watch))}</span></span></h2>
         <section class="card wide" style="padding:0"><h3 style="padding:14px 16px 0">지표</h3><div class="tbl-wrap" style="max-height:none"><table class="data scr-t"><thead><tr><th class="l">기업</th>
         ${COLS.map(([, n]) => `<th>${n}</th>`).join("")}<th>매수 희망가</th><th>괴리</th><th>매도 희망가</th><th>괴리</th></tr></thead><tbody>${body()}</tbody></table></div></section></div>`;
       addCopy($(".card", view));
@@ -2577,10 +2639,17 @@
       view.querySelector("table tbody").innerHTML = body();
     };
     window.addEventListener("stk:live", onLive);
+    const onSync = () => {
+      const n = view.querySelector("#wSync");
+      if (!n) return window.removeEventListener("stk:synced", onSync);
+      n.textContent = syncNote();
+    };
+    window.addEventListener("stk:synced", onSync);
     view.onchange = (e) => {                     // onchange 하나만 — 다른 화면으로 가면 아래에서 지운다
       const i = e.target.closest?.("input.wish");
       if (!i) return;
       const c = i.closest("tr").dataset.c, v = +String(i.value).replace(/[^0-9.]/g, "") || null;
+      wish = LS.get("wish", {});                 // 그사이 다른 기기의 값이 들어왔을 수 있다
       (wish[c] ||= {})[i.dataset.k] = v;
       LS.set("wish", wish);
       draw();
