@@ -189,7 +189,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - `scheduler.yml`이 KST 시각을 보고 ±15분 안의 칸만 실행: 매일 01:30 → nightly(2026-12-22 03:00에서 옮김), 03:00 → nightly 예비(`backup=true` — 도는 중이거나 오늘 돌았으면 건너뜀), 평일 08:30·12:30·16:30·19:30 → insight.
   평일 09:00~16:10의 나머지 tick은 price.yml(2026-12-23) — 더 자주 돌리려면 cron-job.org의 시각만 늘리면 된다. 그 밖의 tick은 아무것도 안 한다. 시험은 수동 실행 입력 `at`(예: `4 08:30` = 목요일 08:30).
 - 각 워크플로의 `schedule`은 tick이 끊겼을 때를 위한 **예비**로 남겼다. nightly 예비는 그날(KST) 이미 돌았으면
-  (`docs/status.json`의 `last_run`) 건너뛴다. insight는 두 번 돌아도 합치기만 하므로 막지 않는다.
+  (`docs/status.json`의 `last_full.end`) 건너뛴다. insight는 두 번 돌아도 합치기만 하므로 막지 않는다.
 
 ---
 
@@ -429,7 +429,8 @@ python -m http.server 8000 --directory docs                                    #
 
 - 실행 기록: https://github.com/shinkiyeol9814-droid/stkler/actions — 단계마다 "단계: 건수"와 걸린 초가 찍힌다.
   `!! 단계 실패:`가 있으면 그 단계만 실패한 것(다음 단계는 돌았다).
-- `docs/status.json`: 마지막 새벽 배치 시각과 요약.
+- `docs/status.json`: `last_run`·`summary`는 마지막 nightly 실행(일부만 돌린 수동 실행 포함), `last_full`은 전 단계·전 종목 배치의
+  시작·끝·실행 번호·실패 단계. 새벽 배치가 돌았는지는 `last_full`로 본다(2026-12-16·23: 아침 수동 실행이 `last_run`을 덮어 '빠짐'으로 잘못 봤다).
 - `python tools/check_night.py [--sheet] [--date YYYY-MM-DD]`: 새벽 배치 점검(읽기만, gh 로그인 필요). 단계 누락·실패·종목 수 부족·수출 호출 실패·낮 갱신·사이트를 보고 '판정'을 찍는다.
   사용자 PC의 Claude 예약 작업 `stkler-batch-check`가 매일 아침 부른다. 단계를 더하면 `STEPS`도 고칠 것.
 - GCP 콘솔(프로젝트 `stkbutler`) → Google 인증 플랫폼: 게시 상태·사용자 수(100명 한도).
