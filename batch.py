@@ -955,6 +955,8 @@ def step_prelim(st, meta, codes):
             r = prelim.to_eok(prelim.settle({**x[0], "code": c, "date": str(d["date"]), "rcept_no": no, "name": d["name"]}, dq.get(c, {})))
             key = (c, str(r["year"]), str(r["q"]), r["fs"])
             old = rows.get(key) or {}
+            if str(old.get("rcept_no") or "") > no:     # 늦게 다시 받은 옛 공시가 정정된 값을 덮지 않게
+                continue
             e = est.get((c, f"{r['year']}{int(r['q']) * 3:02d}")) or {}
             for k, v in (("e_revenue", e.get("revenue")), ("e_op", e.get("op")), ("e_np", e.get("np_ctrl") or e.get("np"))):      # 억원. 정정이면 처음 공시 때의 추정을 지킨다
                 r[k] = old[k] if old.get(k) not in (None, "") else float(v) if v not in (None, "") else None
