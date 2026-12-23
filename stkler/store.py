@@ -57,6 +57,7 @@ SCHEMA = {
                "s_mom", "s_str", "s_vol", "s_fx", "s_br", "s_hl", "s_fr"],
     "econ": ["group", "name", "code", "price", "chg", "at"],
     "signal": ["date", "code", "name", "type", "text", "v"],
+    "outlier": ["code", "name", "item", "period", "value", "near", "ratio", "kind", "first"],   # 혼자 튀는 값(stkler/outlier.py) — 매일 다시 만든다
     "company": ["code", "updated", "json"],      # 화면용 종목별 묶음(파생 데이터, 매일 다시 만든다)
     "biz": ["code", "updated", "lvl", "src", "json"],
     "export": ["hs", "ym", "usd", "kg"],         # 관세청 품목별 수출(HS 10자리 · 월) — 달러·kg, 2017년부터   # 사업정보(정기보고서 원문) — lvl 수집 단계, src 읽은 접수번호(쉼표)

@@ -8,6 +8,7 @@ check        : 데이터 점검 화면(docs/datacheck.js)과 같은 범위를 �
 probe 초,초  : 그만큼 쉰 뒤 첫 응답까지 걸린 시간(읽기만). 누가 앱을 열어 두면 시트가 깨어 있어 짧게 나온다.
 util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있는데 그 기간 가동률(ut)이 빈 종목 수(읽기만, biz.VER 5 확인용)
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
+outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
@@ -190,6 +191,17 @@ def do_bl(st):
     print("codes=" + ",".join(sorted(set(jump + unit))))
 
 
+
+def do_outlier(st):
+    from collections import Counter
+    from stkler import outlier
+    rows, n = outlier.scan(st)
+    print(f"이상값 {len(rows):,}건 · {len({r['code'] for r in rows}):,}종목 / {n:,}")
+    for (item, kind), k in sorted(Counter((r["item"], r["kind"]) for r in rows).items()):
+        some = [r for r in rows if r["item"] == item and r["kind"] == kind][:8]
+        print(f"  {item} · {kind} {k}: " + ", ".join(f"{r['name']} {r['period']} x{r['ratio']:.4g}" for r in some))
+
+
 def do_screen(st):
     from stkler.screen import COLS
     vals = st._ws["screen"].get_all_values(value_render_option=RAW)
@@ -218,6 +230,9 @@ def main():
         return
     if mode == "check":
         do_check(st)
+        return
+    if mode == "outlier":
+        do_outlier(st)
         return
     if mode == "bl":
         do_bl(st)

@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from stkler import biz, dart, insight, naver, trade
 from stkler.build import build_all
 from stkler.screen import streak
+from stkler import outlier
 from stkler.store import Meta, open_store
 
 KST = timezone(timedelta(hours=9))
@@ -1124,7 +1125,7 @@ def main():
     ap.add_argument("--codes", default="")
     a = ap.parse_args()
     codes = {c.strip() for c in a.codes.split(",") if c.strip()}
-    steps = list(STEPS) + ["build"] if a.steps == "all" else a.steps.split(",")
+    steps = list(STEPS) + ["build", "outlier"] if a.steps == "all" else a.steps.split(",")
 
     dart.DEADLINE = T0 + DART_MINUTES * 60
     if a.steps == "all":
@@ -1138,6 +1139,8 @@ def main():
             if s == "build":
                 n = build_all(st, codes)
                 print(f"build: {n}종목")
+            elif s == "outlier":                # 만든 종목 묶음에서 혼자 튀는 값을 찾는다(값은 고치지 않는다)
+                outlier.run(st)
             else:
                 STEPS[s](st, meta, codes)
         except Exception as e:              # 한 단계가 실패해도 다음 단계(특히 build)는 돈다
