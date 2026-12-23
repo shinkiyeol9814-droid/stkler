@@ -147,6 +147,7 @@ def _pick_column(g):
     return None, None
 
 
+_NOT_ORDER = re.compile(r"통화선도|선물환|파생상품|계약환율|약정환율")       # 환헤지 계약의 '계약잔액'(016380)
 _FX_HDR = re.compile(r"USD|EUR|JPY|CNY|US\$|달러|외화|유로|엔화|위안")
 _WON_HDR = re.compile(r"\((?:단위[:：])?(조원|십억원|억원|백만원|천원|원)\)")
 
@@ -181,7 +182,8 @@ def backlog(txt):
     """{total(억원), unit, items:[[이름, 억원]]} | None — 앞에 나온 표(사업의 내용, 전사 기준)를 쓴다."""
     for tm in _TABLE.finditer(txt):
         block = tm.group(0)
-        if not _BACKLOG_KW.search(_txt(block)[:4000]):
+        head = _txt(block)[:4000]
+        if not _BACKLOG_KW.search(head) or _NOT_ORDER.search(head):
             continue
         g = grid(block)
         col, start = _pick_column(g)

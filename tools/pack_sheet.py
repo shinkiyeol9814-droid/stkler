@@ -159,7 +159,7 @@ def do_util(st):
 def do_bl(st):
     """단위가 의심되는 수주잔고: 이웃한 보고서끼리 100배 넘게 다르거나, 원문 표(T)의 수주 표를 새 해석으로 읽은 단위가 저장된 것과 다른 종목."""
     from stkler import biz
-    jump, unit, n = [], [], 0
+    jump, unit, hedge, n = [], [], [], 0
     for r in st.scan("biz"):
         try:
             o = json.loads(r["json"])
@@ -171,6 +171,8 @@ def do_bl(st):
         v = [bl[p]["total"] for p in sorted(bl)]
         if any(max(a, b) / min(a, b) > 100 for a, b in zip(v, v[1:]) if a > 0 and b > 0):
             jump.append(c)
+        if any(re.search(r"금융(부채|자산)|파생|통화|선물환|은행|매도|매입", str(i[0])) for x in bl.values() for i in x.get("items") or []):
+            hedge.append(c)
         p = (o.get("T") or {}).get("p", "")
         for t in (o.get("T") or {}).get("t", []):
             g = t.get("r") or []
@@ -181,7 +183,8 @@ def do_bl(st):
             if u and (p not in bl or bl[p].get("unit") != u):
                 unit.append(c)
             break
-    print(f"수주잔고 있는 종목 {n:,} · 100배 넘게 뜀 {len(jump)} · 표 안 단위와 다름 {len(unit)}")
+    print(f"수주잔고 있는 종목 {n:,} · 100배 넘게 뜀 {len(jump)} · 표 안 단위와 다름 {len(unit)} · 환헤지로 보임 {len(hedge)}")
+    print("hedge=" + ",".join(hedge) + " unit=" + ",".join(unit))
     print("codes=" + ",".join(sorted(set(jump + unit))))
 
 
