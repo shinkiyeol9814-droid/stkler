@@ -82,6 +82,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `stkler/outlier.py` | 이상값 점검 → `outlier` 탭. 아래 '이상값 점검' 참고 |
 | `stkler/trade.py` · `stkler/trade_items.py` | 관세청 품목별 수출(data.go.kr, `DATA_GO_KR_KEY`) · HS코드 ↔ 관련 종목 카탈로그(사용자의 stockapp2에서 옮김) |
 | `stkler/biz.py` | 사업정보: 정기보고서 원문(document.xml)에서 부문별 매출·수주잔고·가동률·관련 표. 수주잔고·가동률 해석은 사용자의 Stockapp `dart_fin.py`를 옮김 |
+| `stkler/ecos.py` | 업황: 한국은행 ECOS의 업종별 생산·출하·재고(901Y032)·생산능력·가동률(901Y035) 지수 → `industry_idx` 탭. 키 `ECOS_API_KEY` |
 | `stkler/prelim.py` | 잠정실적 공시(영업(잠정)실적·손익구조 변경) 읽기 → `prelim` 탭. 아래 '잠정실적' 참고 |
 | `stkler/insight.py` | 공시·리포트·뉴스·업종·지수·환율·경제지표 수집, 시장심리 지수 계산 |
 | `tools/probe_biz.py` | 사업정보 수집 시험(`probe.yml`, 시트에 안 씀) — 결과 JSON을 docs/local에 두면 화면 확인 |
@@ -126,8 +127,8 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 
 ## 배치 단계와 시각
 
-`batch.py --steps all` 순서: universe → snapshot → prices → flow → dart_q → biz → dart_fq → dart_full → dart_holder(최신 해) → dart_emp → dart_holder_old(지난 해) → disclosure → prelim → dart_own
-→ research(+target) → news → sector → market → export → build → outlier. (biz는 dart_q 다음 — 자기 몫 `BIZ_CALLS`(8,000회)를 먼저 쓴다. 새 보고서는 전날 공시 탭에서 찾는다)
+`batch.py --steps all` 순서: universe → snapshot → prices → flow → dart_q → biz → biz_doc → dart_fq → dart_full → dart_holder(최신 해) → dart_emp → dart_holder_old(지난 해) → disclosure → prelim → dart_own
+→ research(+target) → news → sector → market → export → industry → build → outlier. (biz는 dart_q 다음 — 자기 몫 `BIZ_CALLS`(8,000회)를 먼저 쓴다. 새 보고서는 전날 공시 탭에서 찾는다)
 
 | 단계 | 하는 일 | 증분 규칙 |
 |---|---|---|
@@ -140,10 +141,12 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | dart_emp | 직원·임원 현황(최근 네 해) | 없는 것만. 남은 DART 몫으로 |
 | dart_holder | 연도별 주식수(stockTotqySttus)·최대주주+특수관계인 지분율(hyslrSttus) → `shares_y`, 최신 해 주주 목록 → `holder`(종목마다 최신 해만) | (종목, 연도)당 2회. 최신 해는 dart_emp보다 먼저(2026-12-15 — 뒤에 두니 몫이 안 남아 0건이었다), 지난 해(`HOLDER_YEARS` 6)는 `dart_holder_old`로 dart_emp 뒤에. 없는 건 `meta.dart_holder_empty` |
 | flow | 종목별 투자자(외국인·기관·개인) 일별 순매수 최근 120거래일(네이버 `/api/stock/{코드}/trend`, 한 번에 60일·`bizdate`로 앞 페이지) → `flow_s` (code, updated, json) | 매일 통째로 다시(약 5,200회, 몇 분) |
-| dart_own | 연도별 임원 보수(hmvAuditAllSttus)·자기주식 취득/처분/소각(tesstkAcqsDspsSttus)·소액주주(mrhlSttus) → `own_y`. 종목별 이력 5% 대량보유(majorstock)·임원 소유보고(elestock)·자사주 결정(tsstkAqDecsn/DpDecsn/AqTrctrCnsDecsn, 3년)·공급계약(공시 원문, 최근 10건) → `own` (code, updated, parts, json) | 순서: 공시 탭에 새로 뜬 것(그 종목·그 묶음만) → 시총 상위 `OWN_TOP`(300)의 최신 해 own_y·이력 → 나머지의 최신 해·이력(parts가 4개 안 된 종목) → 지난 해(6년). 몫 `OWN_CALLS`(3,000) — 앞 단계가 DART_BUDGET을 다 써도 이만큼은 쓰고, `OWN_HARD`(18,500)는 넘지 않는다 |
+| dart_own | 연도별 임원 보수(hmvAuditAllSttus)·자기주식 취득/처분/소각(tesstkAcqsDspsSttus)·소액주주(mrhlSttus) → `own_y`. 종목별 이력 5% 대량보유(majorstock)·임원 소유보고(elestock)·자사주 결정(tsstkAqDecsn/DpDecsn/AqTrctrCnsDecsn, 3년)·공급계약(공시 원문, 5년치·최근 100건 — 2026-12-25 전엔 10건이었다. 5년치를 받은 종목은 parts에 `ct5`) → `own` (code, updated, parts, json) | 순서: 공시 탭에 새로 뜬 것(그 종목·그 묶음만) → 시총 상위 `OWN_TOP`(300)의 최신 해 own_y·이력 → 나머지의 최신 해·이력(parts가 4개 안 된 종목) → 지난 해(6년). 몫 `OWN_CALLS`(3,000) — 앞 단계가 DART_BUDGET을 다 써도 이만큼은 쓰고, `OWN_HARD`(18,500)는 넘지 않는다 |
 | disclosure | 상장사 공시(코스피 Y·코스닥 K) | 마지막 날짜 하루 전부터 다시 받아 합침. 30일 보관 |
 | prelim | 잠정실적 공시 원문 → `prelim`(금액 **억원**) | 공시 탭에 새로 뜬 것만(`meta.prelim_seen`), 첫 실행은 2026-10-01부터. 낮 insight에서도 돈다. 400일 보관 |
 | biz | 사업정보(정기보고서 원문) → `biz` 탭 (code, updated, lvl, src, json) | 1단계(목록+최근 보고서 5건+최신·3년 전 사업보고서 — 분기·4분기 누적 계산용) 전 종목 → 2단계(최근 13건 = 12개 분기, +6·9년 전). 단 시총 상위 `BIZ_TOP2`(300)사는 1단계가 덜 끝나도 2단계를 먼저(2026-12-16 — 1단계만으로는 분기 추이가 4개뿐). 해석이 바뀌면 `biz.VER`을 올린다(낮은 판은 다시 읽음 — 3: 부문 영업이익, 4: 사업의 개요 본문 `ov`, 2026-12-14, 5: 기간별 % 가동률 표, 2026-12-15, 6: 부문 영업이익 XBRL 표·누적·이름 맞추기, 2026-12-16, 9: 소계·지역 검산, 2026-12-19, 10: 보고서 매출로 검산, 2026-12-23). 읽은 판은 src 열 끝에 `v6.1`(`biz.MARK` = VER.FIX)처럼 적고, 2단계까지 끝난 종목도 판이 낮으면 통째로 다시 읽는다. 이미 받은 종목은 공시 탭의 새 정기보고서만. `BIZ_MINUTES`(150 — 2026-12-17 90에서 늘림, 하룻밤 약 200사. `DART_MINUTES` 240·nightly timeout 330분과 한 묶음)·`BIZ_WORKERS`(12)·`BIZ_CALLS`(8,000 — 2026-12-13 늘림, 하룻밤 약 1,050사) |
+| biz_doc | '사업의 내용' 원문(글·표) → `biz_doc` (code, updated, have, c1…c8). have `"2026.09:1,2026.06:2"` = 기간:칸 수(최신이 앞), 칸을 이으면 base64(gzip(JSON)) | 시총 상위 300사는 최근 4개 보고서, 나머지는 최신 1건. biz가 원문을 읽을 때 함께 저장하고(호출이 더 들지 않는다), 이 단계는 이미 읽어 둔 종목만 `DOC_CALLS`(2,500)까지 |
+| industry | 업종별 생산·출하·재고·가동률 지수 | 매일 통째로(2회 호출). 키가 없으면 건너뜀 |
 | research / news | 증권사 리포트 / 증시 주요 뉴스 | 합쳐서 90일 / 3일 보관 |
 | target (research 안) | 기업 리포트 상세(`/api/research/company/{id}`)의 의견·목표가·작성일 주가 → `target` | 새 리포트만. 처음엔 목록을 40쪽씩 거슬러 1년 전까지(`meta.target_page`/`target_back`). 1년 보관 |
 | sector | 네이버 업종 79개 + 소속 종목, 기간 수익률 | 매번 교체 |
@@ -261,6 +264,15 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   못 받은 것만 다시 찾게 하려면 `biz.FIX`를 올린다(읽은 보고서는 다시 안 받음). DART 홈페이지 뷰어(`dsaf001/main.do`·`report/viewer.do`)는 robots.txt가 막으니 쓰지 말 것.
   고칠 땐 probe.yml `deep=1`로 원문 13건을 아티팩트로 받아 로컬에서 `seg_profit`을 돌려 볼 것(DART는 한 건에 30초).
   probe.yml 입력 `seg=1`로 못 찾은 보고서의 표를 찍어 볼 수 있다.
+
+### 업황 (`industry_idx` 탭, 2026-12-25)
+- 줄 = 업종 × 지표: ind `K`+업종코드(KSIC 2~3자리, `KC` 제조업 전체 — 화면이 숫자 열을 6자리로 맞추므로 K를 붙인다), kind prod·ship·inv·util은 계절조정, 뒤에 0이 붙으면 원지수, cap은 원지수뿐.
+  화면은 수준은 계절조정, 전년 같은 달 대비는 원지수로 낸다. 종목과는 기업개요 `induty_code` 앞 3자리 → 2자리로 잇는다. ECOS 표의 코드가 KSIC과 어긋나는 업종이 있어 `ecos.ksic`이 고친다.
+- **국내 업종 전체의 통계다 — 회사 실적이 아니다.** 화면에도 그렇게 적는다. 제조업만 있다.
+
+### 사업의 내용 원문 (`biz_doc` 탭, 2026-12-25)
+- `biz.full_text`가 원문의 'II. 사업의 내용'을 절마다 글과 표로 뽑는다(그림은 '(그림)'). 화면(app.js `docView`)이 `DecompressionStream`으로 풀어 그린다. 원문 글은 늘 `esc()`를 거칠 것.
+- 문장이 붙어 있는 것('있습니다.지역별로는')은 DART 원문이 그렇다 — 화면에서 줄을 나눈다.
 
 ### 잠정실적 (`prelim` 탭, 2026-12-23)
 - 회사가 거래소에 내는 '영업(잠정)실적(공정공시)'·'매출액 또는 손익구조 30% 이상 변경'이 DART에도 올라온다. 서식은 코스피·코스닥이 조금 다르다(단위가 코스닥은 머리 칸에).
@@ -391,6 +403,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
   kosdaq-surge 쪽이 `embed`면 머리글·화면 탭을 숨기고 `theme`로 테마를 맞춘다. 데이터는 그 리포 JSON 그대로 두고
   시트로 옮기지 않는다(공개 시세 데이터이고 하루 4번 갱신이라 시트보다 낫다). 같은 github.io 출처라 CORS 문제 없음.
 - 종목 메모 기능은 사용자 요청으로 뺐다(2026-12-10). 다시 넣지 말 것. 기능맵의 메모(2026-12-15 사용자 요청)는 별개다 — 구현 요청을 적는 곳.
+- **막대/꺾은선 전환:** 사업부문·지역·수출의 쌓은 막대는 `shaped(ser)`를 거친다(`stk:shape`). 임직원 화면은 사용자 요청으로 네 카드만 남겼다(2026-12-25) — 늘리지 말 것.
 - 늦게 오는 데이터(own·flow_s)를 쓰는 카드는 `later(g, promise, draw)`로 자리를 먼저 만든다(격자 순서 유지). 별도 화면 ctx에는 `card·pieCard·section·yearly·monthlyValuation·universe()`도 들어 있다.
 - **홈·관심기업·종목 소식(v1.17)** 은 새 데이터 없이 인사이트 탭(market·sector·disclosure·research·signal)과 screen을 다시 쓴다.
   관심기업 매수/매도 희망가는 localStorage `stk:wish`. 카드의 '복사' 단추는 `el._tsv()`(차트 카드) 또는 카드 안 표를 탭 구분 텍스트로 복사한다 —

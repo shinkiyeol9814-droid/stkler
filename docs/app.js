@@ -24,7 +24,7 @@
     fundamental: [["profit", "수익성"], ["growth", "성장성"], ["stable", "안정성"], ["eff", "효율성"]],
     valuation: [["band", "밴드"], ["multiple", "밸류지표"], ["pershare", "주당지표"], ["sim", "가치평가"]],
     return: [["div", "배당"], ["buyback", "자사주"], ["tsr", "투자수익률"], ["holder", "주주현황"]],
-    business: [["segment", "사업부문"], ["region", "사업지역"], ["export", "수출실적"], ["util", "수주·가동률"],
+    business: [["segment", "사업부문"], ["region", "사업지역"], ["industry", "업황"], ["export", "수출실적"], ["util", "수주·가동률"],
       ["rnd", "연구개발비"], ["emp", "임직원"], ["subs", "자회사"], ["raw", "사업의 내용"]],
   };
 
@@ -37,6 +37,7 @@
     unit: LS.get("unit", "TTM"),     // TTM | Q | Y
     span: LS.get("span", 10),        // 5 | 10 (년)
     view: LS.get("view", "chart"),   // chart | table
+    shape: LS.get("shape", "bar"),   // bar 쌓은 막대 | line 꺾은선 — 사업부문·지역·수출 그래프
     est: LS.get("est", "1"),         // "1" 그래프 뒤에 증권사 추정치를 이어 보기 | "0" 실적만
     charts: [],
   };
@@ -176,6 +177,11 @@
     return state[k].get(code) || null;
   }
   async function rowCell(tab, col, code, quiet) {
+    const cell = (await rowVals(tab, col, code, quiet))?.[col.charCodeAt(0) - 65];
+    return cell ? JSON.parse(cell) : null;
+  }
+  /** 그 종목 줄의 A열부터 col열까지 값 목록 | null(없음) */
+  async function rowVals(tab, col, code, quiet) {
     for (let i = 0; i < 2; i++) {
       const fresh = i > 0;
       const row = await rowOf(tab, code, fresh, quiet);
@@ -189,8 +195,7 @@
       }
       const r = v[0] || [];
       if (pad(r[0] ?? "") !== code) { if (state[`rows:${tab}`].fresh) return null; continue; }
-      const cell = r[col.charCodeAt(0) - 65];
-      return cell ? JSON.parse(cell) : null;
+      return r;
     }
     return null;
   }
@@ -235,7 +240,7 @@
   function redraw(hash) {                      // 여러 개가 잇달아 오면 한 번만. 입력·창을 쓰는 중이면 건드리지 않는다(다음 화면부터 새 값)
     clearTimeout(redrawT);
     redrawT = setTimeout(async () => {
-      if (location.hash !== hash || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "") || document.querySelector(".panel")) return;
+      if (location.hash !== hash || (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "") && document.activeElement.value) || document.querySelector(".panel")) return;      // 빈 검색창에 커서만 있는 것은 쓰는 중이 아니다
       const y = window.scrollY, v = $("#view");
       v.style.minHeight = `${v.offsetHeight}px`;       // 다시 그리는 동안 스크롤 자리를 지킨다
       await route();
@@ -420,6 +425,7 @@
       const url = action === "universe" ? "local/universe.json" : action === "company" ? `local/${params.code}.json`
         : action === "biz" ? `local/biz_${params.code}.json`
         : action === "rowjson" ? `local/${params.tab === "flow_s" ? "flow" : params.tab}_${params.code}.json`
+        : action === "docrow" ? `local/doc_${params.code}.json`
         : action === "cols" ? `local/cols_${params.range.split("!")[0]}.json`
         : ["screen", "insight"].includes(action) ? `local/${action}${params.tab ? "_" + params.tab : ""}.json` : null;
       if (!url) return action === "me" ? { email: "local@dev", name: "로컬" } : {};
@@ -463,6 +469,7 @@
       put(out);
       return out;
     }
+    if (action === "docrow") return rowVals("biz_doc", String.fromCharCode(67 + params.n), params.code);      // [code, updated, have, c1 … cn]
     if (action === "cols") return sheets(params.range);      // 데이터 점검 화면 — 열 몇 개를 사본 없이 그대로
     if (action === "biz") return api("rowjson", { tab: "biz", col: "E", code: params.code });   // 사업정보 (code, updated, lvl, src, json)
     if (action === "rowjson") return copyFirst(`${params.tab}:${params.code}`, (quiet) => rowCell(params.tab, params.col, params.code, quiet), (v) => {
@@ -820,7 +827,7 @@
     ["수주잔고", /수주잔고/], ["사업부문별 매출", /^사업부문별 매출/], ["지역별 매출", /^지역별 매출/], ["연구개발비", /^연구개발비/],
     ["분기 매출액", /^(실적( ·.*)?|연도별 분기 매출액|매출액 vs 자본.*)$/], ["연간 매출액", /^(실적( ·.*)?|매출액 vs 자본.*)$/],
     ["자산총계", /^(자산 구성|총자산회전율.*)$/], ["자본총계", /^(자본 구성|매출액 vs 자본.*|BPS.*)$/],
-    ["직원 수", /^(직원 수|남녀 직원 수|직원 1인당.*)$/], ["평균급여", /^(직원 평균 급여|급여 총액|.*vs 직원 평균 급여)$/], ["임원 평균보수", /^임원 (보수 총액|평균 보수.*)$/],
+    ["직원 수", /^(남녀 직원 수|직원 1인당.*)$/], ["평균급여", /^급여 총액.*$/], ["임원 평균보수", /^임원 보수 총액.*$/],
     ["발행주식수", /^발행주식수 추이$/], ["소액주주 수", /^소액주주 수$/]];
   const ODD_UNIT = { "발행주식수": "주", "직원 수": "명", "소액주주 수": "명", "평균급여": "만원", "임원 평균보수": "만원" };
   const oddVal = (item, v) => (ODD_UNIT[item] ? `${fmt.n(v)}${ODD_UNIT[item]}` : Math.abs(v) < 1 ? `${fmt.n(v, 4)}억` : fmt.eok(v));
@@ -1036,7 +1043,7 @@
       animation: false,
       textStyle: { fontFamily: "Pretendard Variable, Pretendard, sans-serif" },
       grid: { left: 8, right: two ? 8 : 16, top: 34, bottom: 8, containLabel: true },
-      legend: ser.length > 1 ? { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: c.text2, fontSize: 12 } } : undefined,
+      legend: ser.length > 1 && o.legend !== false ? { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: c.text2, fontSize: 12 } } : undefined,
       tooltip: {
         trigger: "axis",
         valueFormatter: (v) => f(v),
@@ -1322,6 +1329,24 @@
     state.charts.push(chart);
   }
 
+  /** 회전율 — finT(…, 1)의 줄에 at(총자산)·it(재고)·rt(매출채권)를 붙인다. 매출액 / 평균 잔액 */
+  function turns(y) {
+    const avg = (r, p, k) => (r[k] != null && p?.[k] != null ? (r[k] + p[k]) / 2 : r[k]);
+    return y.map((r, i) => {
+      const p = y[i - y.lag];
+      return { ...r, at: div(r.revenue, avg(r, p, "assets")), it: div(r.revenue, avg(r, p, "inv")), rt: div(r.revenue, avg(r, p, "recv")) };
+    }).slice(y.lead);
+  }
+  /** 유형·무형자산 잔액(좌)과 취득액·상각비의 매출액 대비(우). 상각비는 현금흐름표에 따로 적은 회사만 있다 */
+  function assetCard(g, co, title, stock, cxKey, cxName, daKey, daName) {
+    const y = fin(co, stock.map(([, k]) => k)), d = y.map((r) => ({ ...r, cx: abs(r[cxKey]), da: r[daKey] ?? null }))
+      .map((r) => ({ ...r, cr: pct(r.cx, r.revenue), dr: pct(r.da, r.revenue) }));
+    const has = (k) => d.some((r) => r[k] != null), nm = cxKey === "capex" ? "CAPEX" : cxName;
+    card(g, { title: `${title} · ${nm}`, sub: `잔액은 ${at(y)}, ${cxName}${has("da") ? `·${daName}` : ""}은 ${y.u} · 억원 · 비율은 매출액 대비`, data: d, series: [
+      ...stock.filter(([, k]) => has(k)).map(([name, key]) => ({ name, key, stack: "b" })), { name: nm, key: "cx" }, ...(has("da") ? [{ name: daName, key: "da" }] : []),
+      { name: `${nm} 비율`, key: "cr", type: "line", right: true, fmt: fmt.pct }, ...(has("da") ? [{ name: "상각비 비율", key: "dr", type: "line", right: true, fmt: fmt.pct }] : [])], empty: FULL_EMPTY });
+  }
+
   const CARDS = {
     perf: (g, co) => {
       const s0 = series(co), d = Object.assign(withEst(co, s0), { fromNaver: s0.fromNaver });
@@ -1341,9 +1366,10 @@
         empty: "전체 재무제표(DART) 백필 후 표시됩니다." });
     },
     balance: (g, co) => {
-      const d = series(co, state.unit === "Y" ? "Y" : "Q");
-      card(g, { title: "재무현황", sub: "억원 · 자산 = 부채 + 자본", data: d, series: [
-        { name: "부채총계", key: "liabilities", stack: "a" }, { name: "자본총계", key: "equity", stack: "a" }] });
+      const d = series(co, state.unit === "Y" ? "Y" : "Q").map((r) => ({ ...r, dr: r.equity > 0 ? pct(r.liabilities, r.equity) : null }));
+      card(g, { title: "재무현황", sub: "억원 · 자산 = 부채 + 자본 · 부채비율 = 부채 / 자본", data: d, series: [
+        { name: "부채총계", key: "liabilities", stack: "a" }, { name: "자본총계", key: "equity", stack: "a" },
+        { name: "부채비율", key: "dr", type: "line", right: true, fmt: fmt.pct, color: css("--text") }] });
     },
     debt: (g, co) => {
       const d = series(co, state.unit === "Y" ? "Y" : "Q").map((r) => ({ ...r,
@@ -1466,9 +1492,35 @@
         { name: "현금 + 단기금융상품", key: "liq", type: "line" }], empty: FULL_EMPTY });
     },
     wc: (g, co) => {
-      const d = fin(co, ["recv", "inv"]);
-      card(g, { title: "매출채권 · 재고자산", sub: at(d) + " · 억원", data: d, auto: true, series: [
-        { name: "매출채권", key: "recv" }, { name: "재고자산", key: "inv" }], empty: FULL_EMPTY });
+      const y = finT(co, ["recv", "inv"], 1), d = turns(y), times = (v) => (v == null ? "-" : `${fmt.n(v, 1)}회`);
+      card(g, { title: "매출채권 · 재고자산", sub: `${at(y)} · 억원 · 회전율 = ${y.u === "연간" ? "연간" : "1년 치"} 매출액 / 평균 잔액`, data: d, series: [
+        { name: "매출채권", key: "recv" }, { name: "재고자산", key: "inv" },
+        { name: "매출채권회전율", key: "rt", type: "line", right: true, fmt: times }, { name: "재고자산회전율", key: "it", type: "line", right: true, fmt: times }], empty: FULL_EMPTY });
+    },
+    tangible: (g, co) => assetCard(g, co, "유형자산", [["유형자산", "ppe"]], "capex", "유형자산 취득", "dep", "감가상각비"),
+    intangible: (g, co) => assetCard(g, co, "무형자산", [["무형자산", "intang"], ["영업권", "goodwill"]], "capex_int", "무형자산 취득", "amort", "무형자산상각비"),
+    invest: (g, co) => {
+      const d = fin(co, ["assoc"]);
+      card(g, { title: "자회사 투자", sub: `${at(d)} · 억원 · 관계기업·공동기업 투자 장부가와 ${d.u} 지분법손익 (연결 자회사는 재무제표에 이미 합쳐져 있다)`, data: d, series: [
+        { name: "관계기업투자", key: "assoc" }, { name: "지분법손익", key: "equity_inc", type: "line", right: true }],
+        empty: "재무상태표에 관계기업투자를 따로 적은 회사만 나옵니다(지난 해는 새벽마다 채우는 중)." });
+    },
+    ctrlEq: (g, co) => {
+      const y = fin(co, ["equity_ctrl"]), d = y.map((r) => ({ ...r, nci: r.equity != null && r.equity_ctrl != null ? r.equity - r.equity_ctrl : null, cr: r.equity > 0 ? pct(r.equity_ctrl, r.equity) : null }));
+      card(g, { title: "지배주주 자본", sub: `${at(y)} · 억원 · 자본총계 = 지배주주지분 + 비지배지분`, data: d, series: [
+        { name: "지배주주지분", key: "equity_ctrl", stack: "e" }, { name: "비지배지분", key: "nci", stack: "e" },
+        { name: "지배주주 비중", key: "cr", type: "line", right: true, fmt: fmt.pct, color: css("--text") }], empty: FULL_EMPTY });
+    },
+    debtMix: (g, co) => {
+      const y = fin(co, ["borrow_st", "borrow_lt", "bonds", "payable"]), d = y.map((r) => {
+        const bst = sum(r.borrow_st, r.borrow_cl), ncl = r.ncur_liab ?? (r.liabilities != null && r.cur_liab != null ? r.liabilities - r.cur_liab : null);
+        const rest = (t, ...v) => (t == null ? null : Math.max(0, t - v.reduce((a, x) => a + (x || 0), 0)));
+        return { ...r, bst, oc: rest(r.cur_liab, r.payable, bst), on: rest(ncl, r.bonds, r.borrow_lt) };
+      });
+      card(g, { title: "부채 현황", sub: `${at(y)} · 억원 · 단기차입금에는 유동성장기부채 포함 · 따로 적지 않은 항목은 '기타'에 들어간다`, data: d, series: [
+        { name: "매입채무", key: "payable", stack: "l" }, { name: "단기차입금", key: "bst", stack: "l" }, { name: "기타 유동부채", key: "oc", stack: "l" },
+        { name: "사채", key: "bonds", stack: "l" }, { name: "장기차입금", key: "borrow_lt", stack: "l" }, { name: "기타 비유동부채", key: "on", stack: "l" },
+        { name: "부채총계", key: "liabilities", type: "line", color: css("--text") }], empty: FULL_EMPTY });
     },
     bsTable: (g, co) => stmt(g, co, "재무상태표", [
       ["자산총계", "assets", 0], ["유동자산", "cur_assets", 1], ["현금및현금성자산", "cash", 2], ["단기금융상품", "st_fin", 2],
@@ -1492,8 +1544,9 @@
     margins: (g, co) => {
       const d = withEst(co, series(co)).map((r) => ({ ...r, gpm: pct(r.gp ?? (r.cogs != null && r.revenue != null ? r.revenue - r.cogs : null), r.revenue),
         opm: pct(r.op, r.revenue), npm: pct(r.np, r.revenue) }));
-      card(g, { title: "이익률", sub: unitName(), data: d, estNote: "순이익 추정은 지배기업 몫", fmt: fmt.pct, series: [
-        { name: "매출총이익률", key: "gpm", type: "line" }, { name: "영업이익률", key: "opm", type: "line" }, { name: "순이익률", key: "npm", type: "line" }] });
+      const L = (name, key) => ({ name, key, type: "line", right: true, fmt: fmt.pct });
+      card(g, { title: "이익률", sub: `${unitName()} · 매출액 억원`, data: d, estNote: "순이익 추정은 지배기업 몫", series: [
+        { name: "매출액", key: "revenue" }, L("매출총이익률", "gpm"), L("영업이익률", "opm"), L("순이익률", "npm")] });
     },
     ebitda: (g, co) => {
       const y = fin(co, ["dep", "amort"]), d = y.map((r) => ({ ...r, ebitda: r.op != null && (r.dep != null || r.amort != null) ? r.op + (r.dep || 0) + (r.amort || 0) : null }))
@@ -1533,12 +1586,7 @@
         { name: "영업이익 / 금융비용", key: "icr", type: "line" }], empty: FULL_EMPTY });
     },
     turnover: (g, co) => {
-      const y = finT(co, ["inv", "recv"], 1);
-      const avg = (r, p, k) => (r[k] != null && p?.[k] != null ? (r[k] + p[k]) / 2 : r[k]);
-      const d = y.map((r, i) => {
-        const p = y[i - y.lag];
-        return { ...r, at: div(r.revenue, avg(r, p, "assets")), it: div(r.revenue, avg(r, p, "inv")), rt: div(r.revenue, avg(r, p, "recv")) };
-      }).slice(y.lead).map((r) => ({ ...r, id: r.it ? 365 / r.it : null, rd: r.rt ? 365 / r.rt : null }));
+      const y = finT(co, ["inv", "recv"], 1), d = turns(y).map((r) => ({ ...r, id: r.it ? 365 / r.it : null, rd: r.rt ? 365 / r.rt : null }));
       const times = (v) => (v == null ? "-" : `${fmt.n(v, 2)}회`), days = (v) => (v == null ? "-" : `${fmt.n(v)}일`);
       card(g, { title: "회전율", sub: y.u + " · 매출액 / 평균 자산 · 재고 · 매출채권", data: d, fmt: times, auto: true, series: [
         { name: "총자산회전율", key: "at", type: "line" }, { name: "재고자산회전율", key: "it", type: "line" }, { name: "매출채권회전율", key: "rt", type: "line" }] });
@@ -1807,8 +1855,8 @@
     // ---------------- 2026-12-14 추가 (기능 비교 '상' 항목)
     costRatio: (g, co) => {
       const y = fin(co, ["cogs", "sga"]), d = y.map((r) => ({ ...r, cr: pct(r.cogs, r.revenue), sr: pct(r.sga, r.revenue) }));
-      card(g, { title: "비용률", sub: `${y.u} · 매출 대비 매출원가 · 판매관리비 — 둘을 더하면 100% − 영업이익률`, data: d, fmt: fmt.pct, auto: true, series: [
-        { name: "매출원가율", key: "cr", type: "line" }, { name: "판관비율", key: "sr", type: "line" }], empty: FULL_EMPTY });
+      card(g, { title: "비용률", sub: `${y.u} · 매출 대비 매출원가 · 판매관리비 — 둘을 더하면 100% − 영업이익률 · 매출액 억원`, data: d.filter((r) => r.cr != null || r.sr != null), series: [
+        { name: "매출액", key: "revenue" }, { name: "매출원가율", key: "cr", type: "line", right: true, fmt: fmt.pct }, { name: "판관비율", key: "sr", type: "line", right: true, fmt: fmt.pct }], empty: FULL_EMPTY });
     },
     roePbr: (g, co) => {
       // 연도별 (ROE, 연말 PBR) 점 — 오른쪽 위로 갈수록 시장이 높은 수익성에 값을 더 쳐 준다
@@ -2087,7 +2135,7 @@
   const LAYOUT = {
     summary: [[null, ["earn", "news"]], ["재무정보", ["perf", "margin", "balance", "cash"]], ["펀더멘탈", ["roe", "growth", "debt"]], ["밸류에이션", ["band", "per", "pbr"]], ["주주환원", ["dps", "dyield"]], ["주식정보", ["price", "retTable"]], ["컨센서스", ["estimate"]]],
     "finance/is": [[null, ["perf", "margin", "cost", "costRatio", "costGrowth", "nonop", "otherPl", "isTable"]]],
-    "finance/bs": [[null, ["assetMix", "assetLayout", "balance", "capVsBook", "eqMix", "borrow", "wc", "nwc", "bsTable"]]],
+    "finance/bs": [[null, ["balance", "capVsBook", "assetMix", "assetLayout", "tangible", "intangible", "invest", "wc", "nwc", "eqMix", "ctrlEq", "debtMix", "borrow", "bsTable"]]],
     "finance/cf": [[null, ["cash", "ccr", "capexDep", "capexRatio", "cfTable"]]],
     "fundamental/profit": [[null, ["roe", "dupont", "roePbr", "margins", "costRatio", "ebitda"]]],
     "fundamental/growth": [[null, ["growth", "growth2", "epsPer"]]],
@@ -2135,14 +2183,15 @@
     </div>`;
   }
 
-  function controls(tab) {
+  function controls(tab, sub) {
     const seg = (name, items, cur) => `<div class="seg" data-seg="${name}">${items.map(([v, t]) =>
       `<button data-v="${v}" class="${String(cur) === String(v) ? "on" : ""}">${t}</button>`).join("")}</div>`;
-    const showUnit = !["stock", "valuation", "return"].includes(tab);
+    const showUnit = !["stock", "valuation", "return"].includes(tab) && sub !== "industry" && sub !== "raw", showSpan = tab !== "sim" && sub !== "raw";
     return `<div class="ctrl">
       ${showUnit ? seg("unit", [["TTM", "4분기누적"], ["Q", "분기"], ["Y", "연도"]], state.unit) : ""}
-      ${tab !== "sim" ? seg("span", [[10, "10년"], [5, "5년"], [3, "3년"]], state.span) : ""}
+      ${showSpan ? seg("span", [[10, "10년"], [5, "5년"], [3, "3년"]], state.span) : ""}
       ${/^(summary|finance|fundamental|valuation)$/.test(tab) ? seg("est", [["1", "추정 포함"], ["0", "실적만"]], state.est) : ""}
+      ${tab === "business" && ["segment", "region", "export"].includes(sub) ? seg("shape", [["bar", "막대"], ["line", "꺾은선"]], state.shape) : ""}
       <span class="sp"></span>
       ${seg("view", [["chart", "차트"], ["table", "표"]], state.view)}
     </div>`;
@@ -2151,10 +2200,11 @@
   function business(view, co, sub) {
     if (sub === "emp") return empView(view, co);
     if (sub === "export") {
-      if (co.X?.it?.length) return exportCards(view, co);
+      if (co.X?.it?.length) return exportView(view, co);
       return card(section(view, null), { title: "수출실적", data: [], series: [{ key: "x" }],
         empty: "이 종목에 연결된 수출 품목(관세청 HS코드)이 없습니다.\n품목 카탈로그에 관련 종목으로 올라 있는 회사만 나옵니다." });
     }
+    if (sub === "industry") return industryView(view, co);
     if (sub !== "raw") return bizCards(view, co, sub);
     const i = co.info || {};
     const g = section(view, null);
@@ -2175,7 +2225,144 @@
       </dl>
       ${i.description ? `<h3 style="margin-top:18px">사업 내용</h3><p class="desc">${esc(i.description)}</p>` : ""}`;
     g.appendChild(el);
-    bizCards(view, co, sub);
+    docView(view, co).then((ok) => { if (!ok && view.isConnected && el.isConnected) bizCards(view, co, sub); });      // 원문이 아직 없으면 예전처럼 개요와 표만
+  }
+
+  // ---- 사업의 내용 원문(biz_doc 탭) — have "2026.09:1,2026.06:2" = 기간:칸 수, 칸을 이어 붙이면 gzip+base64
+  async function docOf(code, i) {
+    const box = (state.docs ||= new Map()), key = `${code}:${i}`;
+    if (box.has(key)) return box.get(key);
+    const plan = (h) => { let at = 0; return String(h || "").split(",").filter(Boolean).map((x) => { const [p, n] = x.split(":"); at += +n; return { p, from: at - +n, to: at }; }); };
+    let list = box.get(code), row = null;
+    if (!list) { row = await api("docrow", { code, n: 1 }); list = plan(row?.[2]); if (list.length) box.set(code, list); }
+    const want = list[i];
+    if (!want) return null;
+    if (!row || row.length < 3 + want.to) row = await api("docrow", { code, n: want.to });
+    if (plan(row?.[2])[i]?.p !== want.p) throw new Error("원문이 방금 갱신됐습니다. 새로고침해 주세요.");
+    const bin = Uint8Array.from(atob(row.slice(3 + want.from, 3 + want.to).join("")), (c) => c.charCodeAt(0));
+    const doc = JSON.parse(await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+    box.set(key, doc);
+    return doc;
+  }
+  function docTable(rows) {
+    const val = (c) => (Array.isArray(c) ? c : [c, 1, 1]), flat = rows.flat().map((c) => val(c)[0]).filter(Boolean);
+    if (rows.length <= 2 && flat.length === 1) return `<p class="${/^[([]?\s*단위/.test(flat[0]) ? "unit" : "memo"}">${esc(flat[0])}</p>`;      // 표로 짠 '(단위: …)'·주석 줄
+    const isNum = (t) => /^[△▲▽(\-+]?\s*[\d,.]+\s*[%)]*$|^-$/.test(t);
+    return `<div class="tbl-wrap"><table>${rows.map((r) => `<tr>${r.map((c) => {
+      const [t, cs, rs] = val(c);
+      return `<td${cs > 1 ? ` colspan="${+cs}"` : ""}${rs > 1 ? ` rowspan="${+rs}"` : ""}${isNum(t) ? ' class="n"' : ""}>${esc(t).replace(/\n/g, "<br>")}</td>`;
+    }).join("")}</tr>`).join("")}</table></div>`;
+  }
+  function docHtml(sec) {
+    const head = /^(?:[가-하]\.|\(?\d{1,2}[).]|\([가-하]\)|[①-⑳]|\[[^\]]{1,40}\]$|[■□◆◇▶○●])/;
+    return sec.b.map((x) => {
+      if (typeof x !== "string") return docTable(x.t);
+      return x.replace(/((?:니|한)다\.)(?=[^\s\d)"'”’])/g, "$1\n").split("\n").map((t) => `<p${t.length < 60 && head.test(t) ? ' class="h"' : t === "(그림)" ? ' class="memo"' : ""}>${esc(t)}</p>`).join("");      // 원문은 문단 사이 줄바꿈이 빠져 붙어 있을 때가 많다
+    }).join("") + (sec.cut ? `<p class="memo">너무 길어 뒷부분을 줄였습니다. 전체는 DART에서 볼 수 있습니다.</p>` : "");
+  }
+  async function docView(view, co) {
+    const el = document.createElement("div");
+    el.className = "card wide docv";
+    el.innerHTML = `<div class="loading">보고서 원문을 불러오는 중…</div>`;
+    section(view, null).appendChild(el);
+    let i = 0, sec = 0;
+    const draw = async () => {
+      const doc = await docOf(co.code, i);
+      if (!doc) return false;
+      const list = state.docs.get(co.code), kind = doc.nm.split(" ")[0];
+      sec = Math.min(sec, doc.d.length - 1);
+      el.innerHTML = `<h3>사업의 내용 <a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${esc(doc.rno)}" target="_blank" rel="noopener">DART에서 보기</a></h3>
+        <div class="sub">${esc(kind)} (${esc(doc.p)}) 'II. 사업의 내용' 원문 · 그림은 빠져 있다</div>
+        <div class="pickbar" data-k="p">${list.map((x, k) => `<button data-i="${k}" class="${k === i ? "on" : ""}">${esc(`${x.p.slice(0, 4)}년 ${+x.p.slice(5)}월`)}</button>`).join("")}</div>
+        <div class="pickbar" data-k="s">${doc.d.map((x, k) => `<button data-i="${k}" class="${k === sec ? "on" : ""}">${esc(x.s)}</button>`).join("")}</div>
+        <div class="doc">${docHtml(doc.d[sec]) || `<p class="memo">내용이 없습니다.</p>`}</div>`;
+      return true;
+    };
+    el.onclick = (e) => {
+      const b = e.target.closest(".pickbar button");
+      if (!b) return;
+      if (b.parentElement.dataset.k === "p") i = +b.dataset.i; else sec = +b.dataset.i;
+      el.style.minHeight = `${el.offsetHeight}px`;                 // 바꾸는 동안 화면이 튀지 않게
+      draw().catch((x) => { $(".doc", el).innerHTML = `<div class="loading err">${esc(x.message)}</div>`; }).finally(() => { el.style.minHeight = ""; });
+    };
+    try { if (await draw()) return true; } catch (e) {
+      if (e instanceof AuthError) { logout(e.message, e.noAccess); return true; }
+    }
+    el.remove();
+    return false;
+  }
+
+  // ---- 업황 — 업종별 생산·출하·재고·가동률 지수(industry_idx 탭, stkler/ecos.py). 종목과는 기업개요의 업종코드 앞자리로 잇는다
+  async function industryView(view, co) {
+    const box = document.createElement("div");
+    box.innerHTML = `<div class="loading">업종 지표를 불러오는 중…</div>`;
+    view.appendChild(box);
+    let raw = null;
+    try { raw = await api("insight", { tab: "industry_idx" }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); }
+    if (!box.isConnected) return;
+    box.innerHTML = "";
+    if (!raw?.length) return card(section(box, null), { title: "업황", data: [], series: [{ key: "x" }], empty: "업종 지표를 아직 받지 못했습니다.\n새벽 배치가 한국은행 통계를 받으면 표시됩니다." });
+    const D = {}, names = {};
+    for (const r of raw) {
+      const a = String(r.start), v = typeof r.json === "string" ? JSON.parse(r.json) : r.json, m = {};
+      let ym = a;
+      for (const x of v) { m[ym] = x; ym = addMonths(ym, 1); }
+      (D[r.ind] ||= {})[r.kind] = m;
+      if (!names[r.ind] || r.name.length < names[r.ind].length) names[r.ind] = r.name;
+    }
+    const ksic = String(co.info?.induty_code || ""), own = [ksic.slice(0, 3), ksic.slice(0, 2)].filter((x) => x.length > 1).map((x) => `K${x}`).find((k) => D[k]);
+    const keys = Object.keys(D).filter((k) => k !== "KC").sort();
+    let cur = LS.get(`ind:${co.code}`, null);
+    if (!D[cur]) cur = own || "KC";
+    const bar = document.createElement("div"), body = document.createElement("div");
+    bar.className = "pickbar";
+    box.append(bar, body);
+    let mine = [];
+    const draw = () => {
+      bar.innerHTML = `<label>업종 <select>${["KC", ...keys].map((k) => `<option value="${k}" ${k === cur ? "selected" : ""}>${k.length > 3 ? "\u00a0\u00a0└ " : ""}${esc(names[k])}${k === own ? " (이 회사 업종)" : ""}</option>`).join("")}</select></label>
+        <span class="muted small">${own ? "" : "제조업이 아니어서 이어지는 업종 지표가 없습니다. 관련 업종을 직접 골라 보세요. "}고른 업종은 이 브라우저에 기억됩니다.</span>`;
+      mine.forEach((c) => c.dispose());
+      const keep = state.charts.filter((c) => !mine.includes(c));
+      state.charts = [];
+      body.innerHTML = "";
+      cards();
+      mine = state.charts;
+      state.charts = [...keep, ...mine];
+    };
+    const cards = () => {
+      const g = section(body, null), big = cur === "KC" ? "KC" : cur.slice(0, 3), idx = (v) => fmt.n(v, 1);
+      const capAt = Object.fromEntries(monthlyValuation(co).map((m) => [m.ym, m.cap]));
+      const line = (k, kind, base) => {                          // kind 계절조정(수준), base 원지수(전년 같은 달과 견줄 때)
+        const v = D[k]?.[kind], b = D[k]?.[base] || v;
+        if (!v) return null;
+        const d = Object.keys(v).sort().map((ym) => { const p = b[`${+ym.slice(0, 4) - 1}${ym.slice(4)}`]; return { ym, label: `${ym.slice(2, 4)}.${ym.slice(4)}`, v: v[ym], y: b[ym] != null && p > 0 ? (b[ym] / p - 1) * 100 : null }; });
+        return { k, d: d.slice(-state.span * 12) };
+      };
+      const L = [["출하지수", big, "ship", "ship0"], ["생산지수", big, "prod", "prod0"], ["재고지수", big, "inv", "inv0"], ["가동률지수", cur, "util", "util0"], ["생산능력지수", cur, "cap", "cap"]]
+        .map(([t, k, a, b]) => ({ t, sa: a !== "cap", ...line(k, a, b) })).filter((x) => x.d?.length);
+      const pc = (v) => (v == null ? "-" : `${v > 0 ? "+" : ""}${fmt.n(v, 1)}%`), cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
+      const tb = document.createElement("div");
+      tb.className = "card wide";
+      tb.innerHTML = `<h3>업종 지표 요약</h3><div class="sub">2020년 = 100 · 국가데이터처 광업제조업동향조사(한국은행 ECOS) · 국내 업종 전체의 통계로, 이 회사의 실적이 아니다</div>
+        <div class="tbl-wrap"><table class="data"><thead><tr><th>지표</th><th>업종</th><th>최근 달</th><th>지수</th><th>전월 대비</th><th>전년 같은 달 대비</th></tr></thead><tbody>${L.map((x) => {
+          const n = x.d[x.d.length - 1], p = x.d[x.d.length - 2], m = p?.v > 0 ? (n.v / p.v - 1) * 100 : null;
+          return `<tr><td>${x.t}</td><td class="l">${esc(names[x.k])}</td><td>${n.label}</td><td>${idx(n.v)}</td><td class="${cls(m)}">${pc(m)}</td><td class="${cls(n.y)}">${pc(n.y)}</td></tr>`;
+        }).join("")}</tbody></table></div>`;
+      g.appendChild(tb);
+      addCopy(tb);
+      for (const x of L) card(g, { title: x.t, sub: `${names[x.k]} · 월 · 2020년 = 100${x.sa ? " · 지수는 계절조정, 증감률은 원지수" : ""}`, data: x.d, fmt: idx, series: [
+        { name: x.t, key: "v", type: "line" }, { name: "전년 같은 달 대비", key: "y", right: true, fmt: fmt.pct, color: css("--s3") }] });
+      const by = (t) => Object.fromEntries((L.find((x) => x.t === t)?.d || []).map((r) => [r.ym, r]));
+      const sh = by("출하지수"), iv = by("재고지수"), yms = Object.keys(sh).sort();
+      if (yms.length) {
+        card(g, { title: "출하 · 재고 증가율", sub: `${names[big]} · 전년 같은 달 대비 · 원지수`, data: yms.map((ym) => ({ label: sh[ym].label, a: sh[ym].y, b: iv[ym]?.y ?? null })), fmt: fmt.pct, series: [
+          { name: "출하", key: "a", type: "line" }, { name: "재고", key: "b", type: "line" }] });
+        card(g, { title: "출하지수 vs 시가총액", sub: `${names[big]} 출하지수(계절조정)와 ${co.name} 시가총액(월말 종가 × 현재 주식수, 억원)`, data: yms.map((ym) => ({ label: sh[ym].label, a: sh[ym].v, c: capAt[ym] ?? null })), fmt: idx, series: [
+          { name: "출하지수", key: "a", type: "line" }, { name: "시가총액", key: "c", type: "line", right: true, fmt: fmt.eok, color: css("--text") }] });
+      }
+    };
+    bar.onchange = (e) => { cur = e.target.value; LS.set(`ind:${co.code}`, cur); draw(); };
+    draw();
   }
 
   /** 종목의 사업정보 JSON(biz 탭) — 한 번 읽으면 기억해 둔다 */
@@ -2205,6 +2392,9 @@
     while (years.length && !years[0][1]) years.shift();
     return years;
   }
+
+  /** 쌓은 막대 ↔ 꺾은선(위 단추 state.shape) */
+  const shaped = (ser) => ser.map((x) => (state.shape === "line" ? { ...x, type: "line" } : { ...x, stack: "s" }));
 
   /** 사업정보 — 정기보고서 원문에서 뽑은 부문·지역별 매출, 수주잔고, 가동률, 연구개발비, 자회사 (stkler/biz.py) */
   async function bizCards(view, co, sub) {
@@ -2297,7 +2487,17 @@
       return A;
     };
     const uName = (list) => (list?.yearly ? "최근 4분기 누적 · 빈 분기가 있어 결산월마다(+최근)" : unitName());
-    const stackCards = (g, title, src, list, total) => {
+    /** 이름마다 기간 막대를 나란히 — 옅은 색이 옛 기간, 진한 색이 최근 */
+    const compareCard = (g, title, list, names, nm = (n) => n) => {
+      const ps = list.filter((r) => names.some((n) => r[n] != null)).slice(-12);
+      if (ps.length < 2 || names.length < 2) return;
+      const [r, gg, b] = css("--s1").match(/\w\w/g).map((x) => parseInt(x, 16));
+      card(g, { title, sub: `${uName(list)} · 억원 · 왼쪽 옅은 막대 ${ps[0].label} → 오른쪽 진한 막대 ${ps[ps.length - 1].label}`, legend: false,
+        data: names.map((n) => ({ label: nm(n).length > 9 ? `${nm(n).slice(0, 8)}…` : nm(n), ...Object.fromEntries(ps.map((p, i) => ["p" + i, p[n] ?? null])) })),
+        series: ps.map((p, i) => ({ name: p.label, key: "p" + i, color: `rgba(${r},${gg},${b},${(0.22 + (0.78 * i) / (ps.length - 1)).toFixed(2)})` })) });
+    };
+    const CAP = { name: "시가총액", key: "__cap", type: "line", right: true, color: css("--text") };
+    const stackCards = (g, title, src, list) => {
       if (!list.length) return;
       const last = list[list.length - 1].v;
       const names = Object.keys(last).filter((n) => n !== "합계").sort((a, c) => Math.abs(last[c] || 0) - Math.abs(last[a] || 0));
@@ -2312,23 +2512,23 @@
         return o;
       });
       const keys = [...main, ...(rest.length ? ["__etc"] : [])];
-      const ser = keys.map((n) => ({ name: n === "__etc" ? "그 외" : n, key: n, stack: "s" }));
+      const ser = shaped(keys.map((n) => ({ name: n === "__etc" ? "그 외" : n, key: n })));
+      d.yearly = list.yearly;
       const lastRow = [...d].reverse().find((r) => keys.some((n) => r[n] != null));
       if (lastRow && keys.length > 1) pieCard(g, `${title} 매출 비중 (${lastRow.label})`, `가장 최근 기간 · 음수(연결조정 등)는 뺐다`,
         keys.map((n) => [n === "__etc" ? "그 외" : n, lastRow[n]]).filter(([, v]) => v > 0));
-      card(g, { title: `${title} 매출`, sub: `${uName(list)} · 억원 · ${src}`, data: d, series: ser, wide: true, gaps: true });
+      card(g, { title: `${title} 매출`, sub: `${uName(list)} · 억원 · ${src} · 시가총액은 기간 말 월말 종가 × 현재 주식수`, data: d, series: d.some((r) => r.__cap != null) ? [...ser, CAP] : ser, gaps: true });
+      compareCard(g, `${title} 매출 비교`, d, keys, (n) => (n === "__etc" ? "그 외" : n));
       const sh = d.map((r) => {
         const tot = keys.reduce((a, n) => a + Math.max(0, r[n] || 0), 0);
         return Object.fromEntries([["label", r.label], ...keys.map((n) => [n, tot > 0 && r[n] != null ? (Math.max(0, r[n]) / tot) * 100 : null])]);
       });
-      if (keys.length > 1) card(g, { title: `${title} 매출 비중`, sub: `${uName(list)} · %`, data: sh, fmt: fmt.pct, max: 100, gaps: true, series: ser.map((s) => ({ ...s })) });
-      if (total) card(g, { title: `${title} 매출 합계 vs 시가총액`, sub: `${uName(list)} · 억원 · 시가총액은 기간 말 월말 종가 × 현재 주식수`, data: d, gaps: true, series: [
-        { name: "매출 합계", key: "__sum" }, { name: "시가총액", key: "__cap", type: "line", right: true, color: css("--text") }] });
+      if (keys.length > 1) card(g, { title: `${title} 매출 비중`, sub: `${uName(list)} · %`, data: sh, fmt: fmt.pct, max: state.shape === "line" ? undefined : 100, gaps: true, series: ser.map((s) => ({ ...s })) });
     };
 
     if (sub === "segment") {
     const g = section(box, null);
-    stackCards(g, "사업부문별", "사업보고서 '매출 및 수주상황' · 부문 간 내부거래 포함", unitSeries(b.sq, annualSeg()), true);
+    stackCards(g, "사업부문별", "사업보고서 '매출 및 수주상황' · 부문 간 내부거래 포함", unitSeries(b.sq, annualSeg()));
     if (!Object.keys(b.sq || {}).length && !Object.keys(b.seg || {}).length) card(g, { title: "사업부문별 매출", data: [], series: [{ key: "x" }], empty: "보고서에서 부문별 매출 표를 찾지 못했습니다." });
     // 부문별 영업이익 — 재무제표 주석의 영업부문 표 [[부문, 매출, 영업이익]] (보고서마다 그 해 누적)
     const oq = b.oq || {}, oneSeg = !!(b.one || {})[Object.values(b.src || {}).sort().pop()];
@@ -2353,12 +2553,14 @@
       const lastRow = [...d].reverse().find((r) => names.some((n) => r[n] != null));
       if (lastRow) pieCard(g, `사업부문별 영업이익 비중 (${lastRow.label})`, "가장 최근 기간 · 적자 부문은 뺐다",
         names.map((n) => [n, lastRow[n]]).filter(([, v]) => v > 0));
-      card(g, { title: "사업부문별 영업이익", sub: `${uName(ops)} · 억원 · ${srcOp}${Object.keys(peak).length > 8 ? " · 부문이 많아 8개만" : ""}`, data: d, gaps: true, series: ser.map((x) => ({ ...x, stack: "s" })) });
+      card(g, { title: "사업부문별 영업이익", sub: `${uName(ops)} · 억원 · ${srcOp}${Object.keys(peak).length > 8 ? " · 부문이 많아 8개만" : ""}`, data: d, gaps: true, series: shaped(ser) });
+      d.yearly = ops.yearly;
+      compareCard(g, "사업부문별 영업이익 비교", d, names);
       const sh = d.map((r) => {
         const tot = names.reduce((a, n) => a + Math.max(0, r[n] || 0), 0);
         return { label: r.label, ...Object.fromEntries(names.map((n) => [n, tot > 0 && r[n] != null ? (Math.max(0, r[n]) / tot) * 100 : null])) };
       });
-      card(g, { title: "사업부문별 영업이익 비중", sub: `${uName(ops)} · % · 흑자 부문끼리`, data: sh, fmt: fmt.pct, max: 100, gaps: true, series: ser.map((x) => ({ ...x, stack: "s" })) });
+      card(g, { title: "사업부문별 영업이익 비중", sub: `${uName(ops)} · % · 흑자 부문끼리`, data: sh, fmt: fmt.pct, max: state.shape === "line" ? undefined : 100, gaps: true, series: shaped(ser) });
       const mg = ops.map((r, i) => {
         const sv = sls.find((x) => x.ym === r.ym)?.v || {};
         return { label: r.label, ...Object.fromEntries(names.map((n) => [n, r.v[n] != null && sv[n] > 0 ? (r.v[n] / sv[n]) * 100 : null])) };
@@ -2371,7 +2573,7 @@
     const g2 = section(box, null);
     const gq = state.unit === "Y" ? b.gq : Object.fromEntries(recentRun(Object.keys(b.gq || {}).sort()).map((p) => [p, b.gq[p]]));
     const reg = unitSeries(gq, null);
-    if (reg.length) stackCards(g2, "지역별", "재무제표 주석의 지역별 정보", reg, true);
+    if (reg.length) stackCards(g2, "지역별", "재무제표 주석의 지역별 정보", reg);
     else card(g2, { title: "지역별 매출", data: [], series: [{ key: "x" }], empty: "보고서 주석에서 지역별 매출 표를 찾지 못했습니다(지역 구분을 공시하지 않는 회사도 많다)." });
 
     }
@@ -2484,7 +2686,7 @@
   function contractCards(g, co) {
     later(g, codeJson("own", "D", co.code), (s, o) => {
       const ct = (o?.ct || []).slice().reverse();
-      const none = o ? "최근 3년 단일판매ㆍ공급계약 공시가 없습니다." : "공급계약 공시를 모으는 중입니다(새벽 배치가 시가총액 큰 종목부터 채운다).";
+      const none = o ? "최근 5년 단일판매ㆍ공급계약 공시가 없습니다." : "공급계약 공시를 모으는 중입니다(새벽 배치가 시가총액 큰 종목부터 채운다).";
       // 정정 공시는 먼저 낸 같은 계약(같은 상대 + 같은 이름이나 시작일)을 대신한다 — 그대로 더하면 두 번 센다
       const flat = (x) => String(x || "").replace(/\s/g, "");
       const cs = [];
@@ -2503,8 +2705,8 @@
       const byQ = {};
       for (const r of cs) { const q = (byQ[qOf(d8(r[0]))] ||= { v: 0, n: 0 }); q.v += r[4]; q.n++; }
       const q0 = Object.keys(byQ).sort()[0];
-      card(s, { title: "공급계약 금액 · 건수", sub: "공시일 분기 · 억원 · 단일판매ㆍ공급계약체결 공시(정정된 계약은 마지막 공시만)", empty: none,
-        data: q0 ? qRun(q0, nowQ).map((q) => ({ label: qLab(q), v: byQ[q]?.v || 0, n: byQ[q]?.n || 0 })) : [],
+      card(s, { title: "공급계약 금액 · 건수", sub: `공시일 분기 · 억원 · 단일판매ㆍ공급계약체결 공시(정정된 계약은 마지막 공시만)${ct.length === 10 ? " · 옛 계약은 모으는 중(지금은 최근 10건)" : ""}`, empty: none,
+        data: q0 ? qRun(q0, nowQ).slice(-state.span * 4).map((q) => ({ label: qLab(q), v: byQ[q]?.v || 0, n: byQ[q]?.n || 0 })) : [],
         series: [{ name: "계약금액", key: "v" }, { name: "건수", key: "n", type: "line", right: true, int: true, fmt: (v) => (v == null ? "-" : `${fmt.n(v)}건`) }] });
       if (cs.length) {
         const who = {};
@@ -2545,44 +2747,11 @@
     });
   }
 
-  function exportCards(box, co) {
-    const X = co.X;
-    if (!X?.it?.length) return;
-    const g = section(box, "수출 실적");
-    const capAt = Object.fromEntries(monthlyValuation(co).map((m) => [m.ym, m.cap]));
-    const M = X.m, at = Object.fromEntries(M.map((m, i) => [m, i]));
-    const usd = (v) => (v == null || isNaN(v) ? "-" : `$${fmt.n(v, v < 10 ? 2 : v < 100 ? 1 : 0)}`);
-    const won = (it, i) => (X.fx[i] ? (it[2][i] * X.fx[i]) / 100 : null);          // 백만달러 × 원/달러 → 억원
-    const prev = (m, n) => { let y = +m.slice(0, 4), k = +m.slice(4) - n; while (k <= 0) { k += 12; y--; } return `${y}${String(k).padStart(2, "0")}`; };
-    const back = (e, n) => { const o = []; for (let j = n - 1; j >= 0; j--) { const i = at[prev(e, j)]; if (i == null) return null; o.push(i); } return o; };
-    const periods = [];
-    for (const m of M) {
-      const mo = +m.slice(4);
-      if (state.unit === "Y" ? mo !== 12 : mo % 3) continue;
-      const idx = back(m, state.unit === "Q" ? 3 : 12);
-      if (idx) periods.push({ label: state.unit === "Y" ? m.slice(0, 4) : `${m.slice(2, 4)}.${m.slice(4)}`, ym: m, idx });
-    }
-    const span = periods.slice(state.unit === "Y" ? -state.span : -state.span * 4);
-    const src = "관세청 품목별 수출입실적 · 국가 전체 해당 품목(HS) 수출 — 이 회사만의 실적이 아니다";
-    const ser = X.it.map((it, i) => ({ name: it[0], key: "i" + i, stack: "s" }));
-    const d = span.map((p) => {
-      const o = { label: p.label };
-      let tot = 0, ok = true;
-      X.it.forEach((it, k) => {
-        const v = p.idx.reduce((a, i) => (a == null || won(it, i) == null ? null : a + won(it, i)), 0);
-        o["i" + k] = v;
-        if (v == null) ok = false; else tot += v;
-      });
-      o.sum = ok ? tot : null;
-      o.cap = capAt[p.ym] ?? null;
-      return o;
-    });
-    const note = "관련 종목 연결은 품목 카탈로그 기준 · 원화는 월평균 원/달러로 환산";
-    card(g, { title: "관련 품목 수출금액", sub: `${unitName()} · 억원 · ${src}`, data: d, series: ser, wide: true, note });
-    card(g, { title: "수출금액 합계 vs 시가총액", sub: `${unitName()} · 억원 · 시가총액은 기간 말 월말 종가 × 현재 주식수`, data: d, series: [
-      { name: "수출금액 합계", key: "sum" }, { name: "시가총액", key: "cap", type: "line", right: true, color: css("--text") }] });
-    // 품목 ↔ HS코드 표 — 여러 코드를 합친 품목은 모두 적는다
-    const hsf = (h) => (/^\d{10}$/.test(h) ? `${h.slice(0, 4)}.${h.slice(4, 6)}-${h.slice(6)}` : h);
+  const hsf = (h) => (/^\d{10}$/.test(h) ? `${h.slice(0, 4)}.${h.slice(4, 6)}-${h.slice(6)}` : h);
+  const usd = (v) => (v == null || isNaN(v) ? "-" : `$${fmt.n(v, v < 10 ? 2 : v < 100 ? 1 : 0)}`);
+  /** 품목 ↔ HS코드 표 — 여러 코드를 합친 품목은 모두 적는다 */
+  function exportTable(g, X) {
+    const M = X.m, { at, won, prev, back } = exCalc(X);
     const hsOf = (it) => (it[4] || []).map(hsf);
     if (X.it.some((it) => it[4]?.length)) {
       const lm = M[M.length - 1], a = back(lm, 12), b0 = back(prev(lm, 12), 12);
@@ -2599,6 +2768,72 @@
       g.appendChild(hb);
       addCopy(hb);
     }
+  }
+  /** 수출 계산 도구 — at: 달 → 칸 번호, won: 억원 환산, prev: n달 전, back: e까지 n달의 칸 번호들 */
+  function exCalc(X) {
+    const at = Object.fromEntries(X.m.map((m, i) => [m, i]));
+    const won = (it, i) => (X.fx[i] ? (it[2][i] * X.fx[i]) / 100 : null);          // 백만달러 × 원/달러 → 억원
+    const prev = (m, n) => { let y = +m.slice(0, 4), k = +m.slice(4) - n; while (k <= 0) { k += 12; y--; } return `${y}${String(k).padStart(2, "0")}`; };
+    const back = (e, n) => { const o = []; for (let j = n - 1; j >= 0; j--) { const i = at[prev(e, j)]; if (i == null) return null; o.push(i); } return o; };
+    return { at, won, prev, back };
+  }
+
+  /** 수출실적 화면 — 품목표를 맨 위에 두고, 고른 품목(전체 또는 하나)만 아래에 그린다 */
+  function exportView(box, co) {
+    const all = co.X.it, top = section(box, null);
+    exportTable(top, co.X);
+    const bar = document.createElement("div"), body = document.createElement("div");
+    bar.className = "pickbar";
+    box.append(bar, body);
+    let mine = [];
+    const draw = () => {
+      const cur = all.findIndex((it) => it[0] === state.exItem);                     // 다른 종목에서 고른 품목이면 전체로
+      bar.innerHTML = [["전체", -1], ...all.map((it, i) => [it[0], i])].map(([n, i]) => `<button data-i="${i}" class="${i === cur ? "on" : ""}">${esc(n)}</button>`).join("");
+      mine.forEach((c) => c.dispose());
+      const keep = state.charts.filter((c) => !mine.includes(c));
+      state.charts = [];
+      body.innerHTML = "";
+      exportCards(body, { ...co, X: cur < 0 ? co.X : { ...co.X, it: [all[cur]] } }, cur >= 0);
+      mine = state.charts;
+      state.charts = [...keep, ...mine];
+    };
+    if (all.length < 2) bar.hidden = true;
+    bar.onclick = (e) => { const b = e.target.closest("button"); if (b) { state.exItem = all[+b.dataset.i]?.[0] ?? null; draw(); } };
+    draw();
+  }
+
+  function exportCards(box, co, one) {
+    const X = co.X;
+    const g = section(box, null);
+    const capAt = Object.fromEntries(monthlyValuation(co).map((m) => [m.ym, m.cap]));
+    const M = X.m, { at, won, prev, back } = exCalc(X);
+    const periods = [];
+    for (const m of M) {
+      const mo = +m.slice(4);
+      if (state.unit === "Y" ? mo !== 12 : mo % 3) continue;
+      const idx = back(m, state.unit === "Q" ? 3 : 12);
+      if (idx) periods.push({ label: state.unit === "Y" ? m.slice(0, 4) : `${m.slice(2, 4)}.${m.slice(4)}`, ym: m, idx });
+    }
+    const span = periods.slice(state.unit === "Y" ? -state.span : -state.span * 4);
+    const src = "관세청 품목별 수출입실적 · 국가 전체 해당 품목(HS) 수출 — 이 회사만의 실적이 아니다";
+    const ser = shaped(X.it.map((it, i) => ({ name: it[0], key: "i" + i })));
+    const d = span.map((p) => {
+      const o = { label: p.label };
+      let tot = 0, ok = true;
+      X.it.forEach((it, k) => {
+        const v = p.idx.reduce((a, i) => (a == null || won(it, i) == null ? null : a + won(it, i)), 0);
+        o["i" + k] = v;
+        if (v == null) ok = false; else tot += v;
+      });
+      o.sum = ok ? tot : null;
+      o.cap = capAt[p.ym] ?? null;
+      return o;
+    });
+    const note = "관련 종목 연결은 품목 카탈로그 기준 · 원화는 월평균 원/달러로 환산";
+    card(g, { title: "관련 품목 수출금액", sub: `${unitName()} · 억원 · ${src}`, data: d, series: ser, wide: true, note });
+    card(g, { title: "수출금액 합계 vs 시가총액", sub: `${unitName()} · 억원 · 시가총액은 기간 말 월말 종가 × 현재 주식수`, data: d, series: [
+      { name: "수출금액 합계", key: "sum" }, { name: "시가총액", key: "cap", type: "line", right: true, color: css("--text") }] });
+    const hsOf = (it) => (it[4] || []).map(hsf);
     const last24 = M.slice(-24).map((m) => {
       const i = at[m], o = { label: `${m.slice(2, 4)}.${m.slice(4)}` };
       X.it.forEach((it, k) => { o["i" + k] = won(it, i); });
@@ -2638,7 +2873,11 @@
     });
     card(g, { title: "수출 증감률 vs 주가 증감률", sub: "월 · 전년 대비 % · 수출은 최근 12개월 합계(달러), 주가는 월말 종가", data: yoyP, fmt: fmt.pct, series: [
       { name: "수출금액", key: "u", type: "line" }, { name: "수출단가", key: "p", type: "line" }, { name: "주가", key: "c", type: "line", color: css("--text") }] });
-    X.it.slice(0, 6).forEach((it) => {
+    if (one) {                                   // 품목 하나를 골랐으면 단가·중량도 주가와 견준다
+      const tons = (v) => (v == null ? "-" : `${fmt.n(v)}톤`), px = { name: "주가", key: "c", type: "line", right: true, fmt: fmt.won, color: css("--text") };
+      card(g, { title: "수출단가 vs 주가", sub: `${unitName()} · 달러/kg (수출금액 ÷ 중량)`, data: raw.map((r) => ({ ...r, p: r.p == null ? null : r.p * 1000 })), fmt: usd, series: [{ name: "수출단가", key: "p", type: "line" }, px] });
+      card(g, { title: "수출중량 vs 주가", sub: `${unitName()} · 톤`, data: raw, fmt: tons, series: [{ name: "수출중량", key: "k" }, px] });
+    } else X.it.slice(0, 6).forEach((it) => {
       const pd = span.map((p) => {
         const u = p.idx.reduce((a, i) => a + it[2][i], 0), t = p.idx.reduce((a, i) => a + it[3][i], 0);
         return { label: p.label, v: t > 0 ? (u * 1000) / t : null };
@@ -2649,14 +2888,10 @@
 
   /** 임원 보수 — DART '이사·감사 전체 보수지급금액'(사업보고서) */
   function execPay(g, co) {
-    const sal = Object.fromEntries((co.E || []).map((r) => [r[0], r[3]]));
-    const d = rows(co.OY).map((r) => ({ label: String(r.y), tot: r.exec_total != null ? r.exec_total / 1e8 : null,
-      avg: r.exec_avg != null ? r.exec_avg / 1e4 : null, emp: sal[r.y] ?? null })).map((r) => ({ ...r, mul: r.avg && r.emp ? r.avg / r.emp : null })).slice(-state.span);
-    const none = "임원 보수 현황을 모으는 중입니다(새벽 배치가 최신 해부터 채운다).";
-    const man = (v) => (v == null ? "-" : `${fmt.n(v)}만원`);
-    card(g, { title: "임원 보수 총액", sub: "연간 · 억원 · 이사·감사 전체(사외이사·감사위원 포함)", data: d, series: [{ name: "보수 총액", key: "tot" }], empty: none });
-    card(g, { title: "임원 평균 보수 vs 직원 평균 급여", sub: "연간 · 만원 · 이사·감사 1인 평균", data: d, fmt: man, auto: true, series: [
-      { name: "임원 1인 평균", key: "avg" }, { name: "직원 평균", key: "emp" }], empty: none });
+    const rev = Object.fromEntries(yearly(co, 50).map((r) => [r.y, r.revenue]));
+    const d = rows(co.OY).map((r) => ({ label: String(r.y), tot: r.exec_total != null ? r.exec_total / 1e8 : null })).map((r) => ({ ...r, p: pct(r.tot, rev[r.label]) })).slice(-state.span);
+    card(g, { title: "임원 보수 총액 · 매출액 대비", sub: "연간 · 억원 · 이사·감사 전체(사외이사·감사위원 포함)", data: d, series: [
+      { name: "보수 총액", key: "tot" }, { name: "매출액 대비", key: "p", type: "line", right: true, fmt: (v) => fmt.pct(v, 4) }], empty: "임원 보수 현황을 모으는 중입니다(새벽 배치가 최신 해부터 채운다)." });
   }
 
   /** 임직원 — 연도: DART 직원 현황(사업보고서) / 분기·4분기누적: 정기보고서 원문의 직원 표(biz 탭 em) */
@@ -2683,54 +2918,36 @@
     for (let p = ps[ps.length - 1]; p >= ps[0]; p = back(p, step)) all.unshift(p);
     const fin = Object.fromEntries(series(co, state.unit, 50).map((r) => [r.key, r]));
     const d = all.slice(-state.span * (12 / step)).map((p) => {
-      const [n, f, pay, avg] = em[p] || [], r = fin[p.replace(".", "")] || {};
+      const [n, f, pay] = em[p] || [], r = fin[p.replace(".", "")] || {};
       const k = ((+p.slice(5, 7) - acc + 12) % 12) || 12;                          // 그 해 몇 달 누적인가
       const y0 = em[back(p, k)]?.[2], p0 = em[back(p, 12)]?.[2];
       const t = k === 12 ? pay : pay != null && y0 != null && p0 != null ? pay + y0 - p0 : null;      // 최근 4분기 급여 = 올해 누적 + 작년 − 작년 같은 누적
       const tot = ttm ? t : pay;
+      const revs = Array.from({ length: k / 3 }, (_, i) => fin[back(p, i * 3).replace(".", "")]?.revenue);      // 급여가 그 해 누적이라 매출도 같은 누적으로
+      const rev = ttm ? r.revenue : revs.every((v) => v != null) ? revs.reduce((a, v) => a + v, 0) : null;
       return { label: `${p.slice(2, 4)}.${p.slice(5, 7)}`, n, m: n != null && f != null ? n - f : null, f, tot: tot ?? null,
-        avg: ttm ? (t != null && n ? Math.round((t * 1e4) / n) : null) : avg ?? null,
-        rpe: n && r.revenue != null ? (r.revenue * 100) / n : null, ope: n && r.op != null ? (r.op * 100) / n : null,
-        totR: ttm && t != null && r.revenue > 0 ? (t / r.revenue) * 100 : null };
+        rpe: n && r.revenue != null ? (r.revenue * 100) / n : null, totR: rev > 0 && tot != null ? (tot / rev) * 100 : null };
     });
-    const ppl = (v) => (v == null ? "-" : `${fmt.n(v)}명`), man = (v) => (v == null ? "-" : `${fmt.n(v)}만원`), mw = (v) => (v == null ? "-" : `${fmt.n(v)}백만원`);
+    const ppl = (v) => (v == null ? "-" : `${fmt.n(v)}명`), mw = (v) => (v == null ? "-" : `${fmt.n(v)}백만원`);
     const at = step === 3 ? "분기 말" : "반기 말(1·3분기 보고서에는 직원 표가 없다)", u = ttm ? "최근 4분기" : "분기";
     const pu = ttm ? "최근 4분기" : "그 해 1월부터 누적".replace("1월", `${(acc % 12) + 1}월`);
-    card(g, { title: "직원 수", sub: `${at} · 정기보고서`, data: d, fmt: ppl, gaps: true, series: [{ name: "직원 수", key: "n" }] });
-    card(g, { title: "남녀 직원 수", sub: `${at} · 명`, data: d, fmt: ppl, gaps: true, series: [{ name: "남성", key: "m", stack: "p" }, { name: "여성", key: "f", stack: "p" }] });
+    card(g, { title: "남녀 직원 수", sub: `${at} · 명 · 정기보고서`, data: d, fmt: ppl, gaps: true, series: [{ name: "남성", key: "m", stack: "p" }, { name: "여성", key: "f", stack: "p" }] });
     card(g, { title: "직원 1인당 매출액", sub: `${u} 매출 ÷ 기말 직원 수 · 백만원`, data: d, fmt: mw, gaps: true, series: [{ name: "1인당 매출액", key: "rpe" }] });
-    card(g, { title: "직원 1인당 영업이익", sub: `${u} 영업이익 ÷ 기말 직원 수 · 백만원`, data: d, fmt: mw, gaps: true, series: [{ name: "1인당 영업이익", key: "ope" }] });
-    card(g, { title: "급여 총액", sub: `${pu} · 억원 · 회사가 적은 값`, data: d, gaps: true, series: [{ name: "급여 총액", key: "tot" }] });
-    card(g, { title: "직원 평균 급여", sub: `${pu} · 만원${ttm ? " · 급여 총액 ÷ 기말 직원 수" : " · 회사가 적은 값"}`, data: d, fmt: man, gaps: true, series: [{ name: "평균 급여", key: "avg" }] });
-    if (ttm) card(g, { title: "매출액 대비 급여 총액", sub: "최근 4분기 · %", data: d, fmt: fmt.pct, gaps: true, series: [{ name: "급여 / 매출", key: "totR", type: "line" }] });
-    const ex = (co.E || []).map(([y, , , , x]) => ({ label: String(y), ex: x }));
-    if (ex.length) card(g, { title: "임원 수", sub: "연말 · 사업보고서 임원 현황", data: ex, fmt: ppl, series: [{ name: "임원", key: "ex" }] });
+    card(g, { title: "급여 총액 · 매출액 대비", sub: `${pu} · 억원 · 회사가 적은 값`, data: d, gaps: true, series: [{ name: "급여 총액", key: "tot" }, { name: "매출액 대비", key: "totR", type: "line", right: true, fmt: fmt.pct }] });
     execPay(g, co);
   }
 
   function empCards(g, co) {
-    const E = (co.E || []).map(([y, emp, f, sal, ex]) => ({ y, emp, f, sal, ex }));
+    const E = (co.E || []).map(([y, emp, f, sal]) => ({ y, emp, f, sal }));
     if (!E.length) { card(g, { title: "임직원", data: [], series: [{ key: "x" }], empty: "직원 현황(DART)이 아직 없습니다. 새벽 배치가 채웁니다." }); return execPay(g, co); }
     const rev = Object.fromEntries(yearly(co, 50).map((r) => [r.y, r.revenue]));
-    const d = E.map((r) => ({ label: String(r.y), emp: r.emp, fr: r.emp && r.f != null ? (r.f / r.emp) * 100 : null, sal: r.sal,
-      rpe: r.emp && rev[r.y] != null ? (rev[r.y] * 100) / r.emp : null, ex: r.ex }));
-    const ppl = (v) => (v == null ? "-" : `${fmt.n(v)}명`);
-    card(g, { title: "직원 수", sub: "연말 · 사업보고서", data: d, fmt: ppl, series: [{ name: "직원 수", key: "emp" }] });
-    card(g, { title: "직원 평균 급여", sub: "연간 · 만원", data: d, fmt: (v) => (v == null ? "-" : `${fmt.n(v)}만원`), series: [{ name: "평균 급여", key: "sal", type: "line" }] });
-    card(g, { title: "직원 1인당 매출액", sub: "연간 · 백만원", data: d, fmt: (v) => (v == null ? "-" : `${fmt.n(v)}백만원`), series: [{ name: "1인당 매출액", key: "rpe" }] });
-    const op = Object.fromEntries(yearly(co, 50).map((r) => [r.y, r]));
-    const d2 = E.map((r) => {
-      const y = op[r.y] || {}, tot = r.emp && r.sal ? (r.emp * r.sal) / 10000 : null;   // 명 × 만원 → 억원
-      return { label: String(r.y), m: r.emp != null && r.f != null ? r.emp - r.f : null, f: r.f, tot, totR: pct(tot, y.revenue),
-        ope: r.emp && y.op != null ? (y.op * 100) / r.emp : null, sga: r.emp && y.sga != null ? (y.sga * 100) / r.emp : null, ex: r.ex };
+    const d = E.map((r) => {
+      const tot = r.emp && r.sal ? (r.emp * r.sal) / 10000 : null;                    // 명 × 만원 → 억원
+      return { label: String(r.y), m: r.emp != null && r.f != null ? r.emp - r.f : null, f: r.f, tot, totR: pct(tot, rev[r.y]), rpe: r.emp && rev[r.y] != null ? (rev[r.y] * 100) / r.emp : null };
     });
-    const mw = (v) => (v == null ? "-" : `${fmt.n(v)}백만원`);
-    card(g, { title: "남녀 직원 수", sub: "연말 · 명", data: d2, fmt: ppl, series: [{ name: "남성", key: "m", stack: "p" }, { name: "여성", key: "f", stack: "p" }] });
-    card(g, { title: "급여 총액", sub: "연간 · 억원 · 직원 수 × 평균 급여(근사)", data: d2, series: [{ name: "급여 총액", key: "tot" }] });
-    card(g, { title: "매출액 대비 급여 총액", sub: "연간 · %", data: d2, fmt: fmt.pct, series: [{ name: "급여 / 매출", key: "totR", type: "line" }] });
-    card(g, { title: "직원 1인당 영업이익", sub: "연간 · 백만원", data: d2, fmt: mw, series: [{ name: "1인당 영업이익", key: "ope" }] });
-    card(g, { title: "직원 1인당 판관비", sub: "연간 · 백만원", data: d2, fmt: mw, series: [{ name: "1인당 판관비", key: "sga" }], empty: FULL_EMPTY });
-    card(g, { title: "임원 수", sub: "연말 · 사업보고서 임원 현황", data: d2, fmt: ppl, series: [{ name: "임원", key: "ex" }] });
+    card(g, { title: "남녀 직원 수", sub: "연말 · 명 · 사업보고서", data: d, fmt: (v) => (v == null ? "-" : `${fmt.n(v)}명`), series: [{ name: "남성", key: "m", stack: "p" }, { name: "여성", key: "f", stack: "p" }] });
+    card(g, { title: "직원 1인당 매출액", sub: "연간 · 백만원", data: d, fmt: (v) => (v == null ? "-" : `${fmt.n(v)}백만원`), series: [{ name: "1인당 매출액", key: "rpe" }] });
+    card(g, { title: "급여 총액 · 매출액 대비", sub: "연간 · 억원 · 직원 수 × 평균 급여(근사)", data: d, series: [{ name: "급여 총액", key: "tot" }, { name: "매출액 대비", key: "totR", type: "line", right: true, fmt: fmt.pct }] });
     execPay(g, co);
   }
 
@@ -2770,7 +2987,7 @@
     view.innerHTML = header(co) +
       `<div class="tabs">${TABS.map(([k, t]) => `<a class="tab ${k === tab ? "on" : ""}" href="#/${code}/${k}">${t}</a>`).join("")}</div>` +
       (subs ? `<div class="subtabs">${subs.map(([k, t]) => `<a class="${k === sub ? "on" : ""}" href="#/${code}/${tab}/${k}">${t}</a>`).join("")}</div>` : "") +
-      controls(sub === "sim" ? "sim" : tab);
+      controls(sub === "sim" ? "sim" : tab, sub);
     showOnTab();
     oddBanner(view);
     if (tab === "business") return business(view, co, sub);

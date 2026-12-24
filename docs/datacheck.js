@@ -18,6 +18,7 @@
     { g: "DART (밤마다 나눠 받음)", k: "dart_y", n: "연간 재무제표", range: "dart_y_c!A:A", who: "dart", empty: "dart_full_empty", tail: ":f" },
     { g: "DART (밤마다 나눠 받음)", k: "dividend", n: "배당", range: "dividend!A:B", who: "dart", year: 1, empty: "dart_full_empty", tail: ":d" },
     { g: "DART (밤마다 나눠 받음)", k: "biz", n: "사업정보 (부문 · 수주 등)", range: "biz!A:B", who: "dart", at: 1 },
+    { g: "DART (밤마다 나눠 받음)", k: "biz_doc", n: "사업의 내용 원문", range: "biz_doc!A:B", who: "dart", at: 1 },
     { g: "DART (밤마다 나눠 받음)", k: "employee", n: "직원 · 임원 수", range: "employee!A:B", who: "dart", year: 1, empty: "dart_emp_empty" },
     { g: "DART (밤마다 나눠 받음)", k: "shares_y", n: "주식수 · 최대주주", range: "shares_y!A:B", who: "dart", year: 1, empty: "dart_holder_empty" },
     { g: "DART (밤마다 나눠 받음)", k: "own_y", n: "임원 보수 · 자사주 · 소액주주", range: "own_y!A:B", who: "dart", year: 1, empty: "own_y_empty" },

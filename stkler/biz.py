@@ -8,8 +8,11 @@
 원문은 보고서 1건이 압축 400KB / 펼치면 6~10MB라 저장하지 않는다. 뽑은 결과만 biz 탭(종목당 한 줄 JSON)에 둔다.
 원문은 한 번 나오면 바뀌지 않는다(정정은 새 접수번호) → 읽은 접수번호는 다시 받지 않는다.
 """
+import base64
+import gzip
 import html
 import io
+import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -1275,7 +1278,7 @@ def _seg_total(seg):
     return next((v for n, v in cur if n == "합계"), None) or sum(v for _, v in cur) or None
 
 
-def parse_report(rep, with_tables):
+def parse_report(rep, with_tables, with_doc=False):
     """보고서 하나 → {bl, ut, seg, rd, reg, T?}. 원문이 없으면 먼저 낸 같은 기간 보고서(alt), 그것도 없으면 XBRL의 부문 실적만
     ({op, part}) → 그것도 없으면 None."""
     txt = next((t for t in map(document, [rep["rcept_no"], *rep.get("alt", [])]) if t), None)
@@ -1287,6 +1290,8 @@ def parse_report(rep, with_tables):
     out = {"bl": backlog(txt), "ut": utilization(txt, fy), "seg": (seg := segments(txt, fy, rev := revenue(txt))), "rd": rnd(txt, fy), "reg": regions(txt, fy, rev, _seg_total(seg)),
            "op": seg_profit(txt), "em": staff(txt)}
     out["one"] = not out["op"] and single_segment(txt)
+    if with_doc:
+        out["doc"] = full_text(txt)
     if with_tables:
         out["T"] = tables(txt)
         out["ov"] = overview(txt)
@@ -1379,6 +1384,59 @@ def want_reports(reps, recent=8, anchors=3):
             if a and a not in pick:
                 pick.append(a)
     return pick
+
+
+# ---------------------------------------------------------------- 사업의 내용 원문(화면에서 그대로 읽기) → biz_doc 탭
+_BLOCK = re.compile(r"(<TABLE\b.*?</TABLE>)|<P\b[^>]*>(.*?)</P>|<(?:IMG|IMAGE)\b", re.S | re.I)
+DOC_CELL = 45000      # 시트 한 칸에 넣을 글자 수(한도 50,000)
+DOC_PARTS = 2         # 보고서 하나가 쓸 수 있는 칸 수
+
+
+def _lines(x):
+    """줄바꿈(&cr;)은 살리고 나머지 공백은 하나로."""
+    return "\n".join(t for t in (re.sub(r"\s+", " ", html.unescape(p)).strip() for p in re.split(r"&(?:amp;)?cr;", _TAG.sub(" ", x))) if t)
+
+
+def full_text(txt):
+    """'사업의 내용' 장 전체 → [{s: 소절 제목, b: [글 | {t: [[칸, ...], ...]}]}]. 칸은 글자이거나, 합친 칸이면 [글자, 가로, 세로]."""
+    out = []
+    for title, body, _ in sections(txt):
+        bs = []
+        for m in _BLOCK.finditer(body):
+            if m.group(1):
+                rows = []
+                for r in _TR.findall(m.group(1)):
+                    row = []
+                    for _tag, attrs, inner in _CELL.findall(r):
+                        t, cs, rs = _lines(inner), _attr(attrs, "COLSPAN"), _attr(attrs, "ROWSPAN")
+                        row.append([t, cs, rs] if cs > 1 or rs > 1 else t)
+                    if row:
+                        rows.append(row)
+                if any((c if isinstance(c, str) else c[0]) for r in rows for c in r):
+                    bs.append({"t": rows})
+            elif m.group(2) is not None:
+                t = _lines(m.group(2))
+                if t:
+                    bs.append(t)
+            elif not bs or bs[-1] != "(그림)":
+                bs.append("(그림)")
+        out.append({"s": re.sub(r"^\d+\.\s*", "", title).strip(), "b": bs})      # (제조서비스업)·(금융업)처럼 두 벌인 회사가 있어 괄호는 둔다
+    return out
+
+
+def doc_cells(rep, secs):
+    """원문 하나 → 시트 칸에 넣을 글 1~DOC_PARTS개(gzip + base64, 이어 붙여 푼다). 너무 길면 가장 긴 소절의 뒤에서부터 덜어 낸다."""
+    size = lambda x: len(x) if isinstance(x, str) else len(json.dumps(x, ensure_ascii=False))
+    while True:
+        raw = json.dumps({"p": rep["period"], "nm": rep["nm"], "rno": rep["rcept_no"], "d": secs}, ensure_ascii=False, separators=(",", ":"))
+        z = base64.b64encode(gzip.compress(raw.encode("utf-8"), 9, mtime=0)).decode()
+        if len(z) <= DOC_CELL * DOC_PARTS:
+            return [z[i:i + DOC_CELL] for i in range(0, len(z), DOC_CELL)]
+        big = max(secs, key=lambda x: sum(map(size, x["b"])))
+        if not big["b"]:
+            return []
+        big["b"] = big["b"][:len(big["b"]) * 9 // 10]
+        big["cut"] = 1
 
 
 # ---------------------------------------------------------------- 사업의 개요 (최신 보고서)

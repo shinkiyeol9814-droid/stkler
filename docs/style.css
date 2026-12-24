@@ -360,6 +360,23 @@ a.co { color: var(--accent); font-weight: 600; margin-right: 4px; }
 @media (max-width: 900px) { .vcards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* 사업정보 원문 표 */
+.pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+.pickbar:not(.card .pickbar) { margin: 0; padding: 0 24px 12px; }
+.pickbar button { border: 1px solid var(--line); background: var(--surface); color: var(--text2); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.pickbar button.on { background: var(--surface2); color: var(--text); font-weight: 600; border-color: var(--muted); }
+.pickbar label { max-width: 100%; }
+.pickbar select { max-width: min(420px, calc(100vw - 80px)); background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.docv h3 a { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--accent); }
+.doc { border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; line-height: 1.75; color: var(--text2); overflow-wrap: anywhere; }
+.doc p { margin: 0 0 8px; max-width: 900px; }
+.doc p.h { margin-top: 18px; font-weight: 600; color: var(--text); }
+.doc p.unit { margin: 10px 0 2px; max-width: none; text-align: right; font-size: 12px; color: var(--muted); }
+.doc p.memo { font-size: 12px; color: var(--muted); }
+.doc .tbl-wrap { margin: 6px 0 14px; overflow-x: auto; max-height: none; }
+.doc table { border-collapse: collapse; width: 100%; font-size: 12.5px; line-height: 1.5; }
+.doc td { border: 1px solid var(--line); padding: 5px 8px; vertical-align: middle; min-width: 56px; overflow-wrap: normal; word-break: keep-all; }
+.doc tr:first-child td { background: var(--surface2); color: var(--text); font-weight: 600; text-align: center; }
+.doc td.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .biz-raw h4 { margin: 18px 0 6px; font-size: 13px; color: var(--text); }
 .biz-raw .unit { font-size: 11px; color: var(--muted); margin: 4px 0; text-align: right; }
 .biz-raw table.data td, .biz-raw table.data th { white-space: normal; min-width: 64px; }

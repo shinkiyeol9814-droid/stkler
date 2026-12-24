@@ -62,6 +62,9 @@ SCHEMA = {
     "outlier": ["code", "name", "item", "period", "value", "near", "ratio", "kind", "first"],   # 혼자 튀는 값(stkler/outlier.py) — 매일 다시 만든다
     "company": ["code", "updated", "json"],      # 화면용 종목별 묶음(파생 데이터, 매일 다시 만든다)
     "biz": ["code", "updated", "lvl", "src", "json"],
+    # 정기보고서 '사업의 내용' 원문 — have "2026.09:1,2026.06:2"(기간:칸 수, 최신이 먼저), c1부터 차례로 이어진 칸(gzip+base64, biz.doc_cells)
+    "biz_doc": ["code", "updated", "have", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"],
+    "industry_idx": ["ind", "kind", "name", "start", "updated", "json"],      # 업종별 생산·출하·재고·가동률(stkler/ecos.py) — ind 'K' + KSIC 앞자리
     "export": ["hs", "ym", "usd", "kg"],         # 관세청 품목별 수출(HS 10자리 · 월) — 달러·kg, 2017년부터   # 사업정보(정기보고서 원문) — lvl 수집 단계, src 읽은 접수번호(쉼표)
     "screen": SCREEN_COLS,                       # 스크리너 지표 표(파생, 매일 다시 만든다)
 }

@@ -27,7 +27,7 @@ if scr.exists():                                   # 스크리너: 숫자로 바
     rows = [{k: (v if k in ("code", "name", "market") else num(v)) for k, v in r.items()}
             for r in csv.DictReader(scr.open(encoding="utf-8"))]
     json.dump(rows, (dst / "screen.json").open("w", encoding="utf-8"), ensure_ascii=False)
-for tab in ("disclosure", "prelim", "research", "news", "sector", "industry", "market", "econ", "signal"):
+for tab in ("disclosure", "prelim", "research", "news", "sector", "industry", "market", "econ", "signal", "industry_idx"):
     f = src / f"{tab}.csv"
     if f.exists():
         rows = list(csv.DictReader(f.open(encoding="utf-8")))
@@ -38,6 +38,9 @@ for tab, pre in (("flow_s", "flow"), ("own", "own"), ("biz", "biz"), ("fin_q", "
     if f.exists():
         for r in csv.DictReader(f.open(encoding="utf-8")):
             (dst / f"{pre}_{r['code']}.json").write_text(r["json"], encoding="utf-8")
+if (src / "biz_doc.csv").exists():                 # 사업의 내용 원문 → local/doc_{코드}.json (시트 한 줄 그대로)
+    for r in csv.DictReader((src / "biz_doc.csv").open(encoding="utf-8")):
+        (dst / f"doc_{r['code']}.json").write_text(json.dumps(list(r.values()), ensure_ascii=False), encoding="utf-8")
 # 데이터 점검 화면: 긴 json 열만 뺀 [[머리], [값...], ...]
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from stkler.store import PACKED, SCHEMA  # noqa: E402
