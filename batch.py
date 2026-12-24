@@ -1013,12 +1013,13 @@ def step_biz(st, meta, codes):
         if rep and c in index and c in job_cc and str(r["rcept_no"]) not in index[c][0].split(","):
             new.setdefault(c, []).append({**rep, "rcept_no": str(r["rcept_no"])})
     fresh = [u["code"] for u in uni if u["code"] not in index]
-    # 2단계는 1단계가 끝난 뒤가 원칙이지만, 시총 상위 BIZ_TOP2사는 먼저 받는다 — 큰 종목의 분기 추이가
+    # 차례는 아래 jobs가 정한다: 새 보고서 → 상위 BIZ_TOP2사 2단계 → 1단계 → 나머지 2단계. 1단계가 남았다고 나머지를 빼면 안 된다
+    # (2026-12-24: 1단계 1사가 계속 남아 다시 읽기가 상위 300사에서 멈췄다). 상위를 먼저 받는 건 큰 종목의 분기 추이가
     # 몇 주씩 4개 분기에 머물지 않게(2026-12-16, 삼성전기). universe는 시총 순이다.
     top = {u["code"] for u in uni[:BIZ_TOP2]}
     mark = biz.MARK                                   # src 열 끝에 읽은 판을 적는다 — 2단계까지 끝난 종목도 판이 낮으면 다시 읽는다
     deeper = [u["code"] for u in uni if u["code"] in index and (index[u["code"]][1] < 2 or mark not in index[u["code"]][0].split(","))
-              and (not fresh or u["code"] in top) and not (u["code"] in new and index[u["code"]][1] >= 2)]   # 새 보고서가 있으면 그 일이 통째로 다시 읽는다
+              and not (u["code"] in new and index[u["code"]][1] >= 2)]   # 새 보고서가 있으면 그 일이 통째로 다시 읽는다
     deeper.sort(key=lambda c: index[c][1] >= 2 and c not in top)      # 판만 낮은 작은 종목은 맨 뒤
     log(f"biz: 새 보고서 {sum(map(len, new.values()))}건({len(new)}사) · 1단계 남은 {len(fresh)}사 · 2단계 남은 {len(deeper)}사")
 
