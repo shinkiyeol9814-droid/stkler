@@ -1,9 +1,9 @@
-// Stkler 서버 (Cloudflare Worker `stkler-price`) — ① 한국투자증권 Open API에서 현재가만 읽어 준다 ② 관심기업 등을 구글 계정별로 저장한다.
+// Stkler 서버 (Cloudflare Worker `stkler-price`) — ① 한국투자증권 Open API에서 현재가·일봉만 읽어 준다 ② 관심기업 등을 구글 계정별로 저장한다.
 // 이 파일은 공개 리포에 있다. 비밀값은 Cloudflare의 Settings > Variables and Secrets에만 둔다.
 //   KIS_APP_KEY, KIS_APP_SECRET : 증권사 키 (Secret)
 //   ALLOW_EMAIL                 : 시세를 볼 수 있는 구글 계정(쉼표로 여러 개, Secret). 비어 있으면 아무도 못 본다
 //   KV                          : KV 바인딩 — 계정별 설정(pref:…)과 증권사 접근 토큰(하루짜리)을 둔다. 발급할 때마다 알림톡이 가고 1분에 한 번만 되므로 다시 쓴다
-// 주문·계좌 API는 넣지 말 것. 부르는 주소는 아래 토큰 발급과 관심종목 시세조회 둘뿐이다.
+// 주문·계좌 API는 넣지 말 것. 부르는 주소는 아래 토큰 발급·관심종목 시세조회·기간별 시세(일봉) 셋뿐이다.
 const KIS = "https://openapi.koreainvestment.com:9443";
 const CLIENT_ID = "564360495264-alfmol6esk5l7jst999mrirrv7em5d63.apps.googleusercontent.com";
 const ORIGINS = ["https://shinkiyeol9814-droid.github.io", "http://localhost:8000"];
@@ -41,21 +41,29 @@ async function kisToken(env, fresh) {
   return issuing;
 }
 
-async function fetchQuotes(env, codes, retry = true) {
+/** 증권사 시세 조회 한 번 — what은 실패했을 때 붙일 이름 */
+async function kis(env, path, trId, p, what, tries = 0) {
+  const r = await fetch(`${KIS}/uapi/domestic-stock/v1/quotations/${path}?${p}`, { headers: {
+    authorization: `Bearer ${await kisToken(env)}`, appkey: val(env.KIS_APP_KEY), appsecret: val(env.KIS_APP_SECRET),
+    tr_id: trId, custtype: "P", "content-type": "application/json; charset=utf-8" } });
+  const j = await r.json().catch(() => ({}));
+  if (j.rt_cd === "0") return j;
+  if (!tries && ["EGW00121", "EGW00123"].includes(j.msg_cd)) {         // 토큰이 무효·만료 — 새로 받아 한 번만 다시
+    token = null;
+    await kisToken(env, true);
+    return kis(env, path, trId, p, what, 9);
+  }
+  if (tries < 3 && j.msg_cd === "EGW00201") {                          // 초당 호출 한도 — 잠깐 쉬었다 다시
+    await new Promise((ok) => setTimeout(ok, 400 * (tries + 1)));
+    return kis(env, path, trId, p, what, tries + 1);
+  }
+  throw new Fail(502, `${what}_${j.msg_cd || r.status}`);
+}
+
+async function fetchQuotes(env, codes) {
   const p = new URLSearchParams();
   codes.forEach((c, i) => { p.set(`FID_COND_MRKT_DIV_CODE_${i + 1}`, "J"); p.set(`FID_INPUT_ISCD_${i + 1}`, c); });
-  const r = await fetch(`${KIS}/uapi/domestic-stock/v1/quotations/intstock-multprice?${p}`, { headers: {
-    authorization: `Bearer ${await kisToken(env)}`, appkey: val(env.KIS_APP_KEY), appsecret: val(env.KIS_APP_SECRET),
-    tr_id: "FHKST11300006", custtype: "P", "content-type": "application/json; charset=utf-8" } });
-  const j = await r.json().catch(() => ({}));
-  if (j.rt_cd !== "0") {
-    if (retry && ["EGW00121", "EGW00123"].includes(j.msg_cd)) {        // 토큰이 무효·만료 — 새로 받아 한 번만 다시
-      token = null;
-      await kisToken(env, true);
-      return fetchQuotes(env, codes, false);
-    }
-    throw new Fail(502, `quote_${j.msg_cd || r.status}`);
-  }
+  const j = await kis(env, "intstock-multprice", "FHKST11300006", p, "quote");
   const out = {};
   for (const x of j.output || []) {
     const price = Math.abs(+x.inter2_prpr), chg = +x.prdy_ctrt;
@@ -72,6 +80,33 @@ async function quote(env, codes) {
     for (const c of need) quotes.set(c, { at: now, v: got[c] || null });
   }
   return Object.fromEntries(codes.map((c) => [c, quotes.get(c)?.v]).filter(([, v]) => v));
+}
+
+/** 일봉(수정주가) — to(YYYYMMDD)부터 거꾸로 STEP일씩 n번. [[날짜, 시, 고, 저, 종, 거래량]] 옛날 → 최근.
+ *  증권사가 한 번에 100거래일까지만 주므로 그 안에 드는 폭으로 나눠 부른다. 저장하지 않고 1분만 다시 쓴다. */
+const STEP = 135;
+const days = new Map();               // "코드:to:n" → {at, v}
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+async function daily(env, code, to, n) {
+  const key = `${code}:${to}:${n}`, hit = days.get(key);
+  if (hit && Date.now() - hit.at < 60000) return hit.v;
+  const end = Date.UTC(+to.slice(0, 4), +to.slice(4, 6) - 1, +to.slice(6)), D = 86400000, by = {};
+  const one = async (i) => {
+    const b = end - i * STEP * D;
+    const j = await kis(env, "inquire-daily-itemchartprice", "FHKST03010100", new URLSearchParams({ FID_COND_MRKT_DIV_CODE: "J", FID_INPUT_ISCD: code,
+      FID_INPUT_DATE_1: ymd(b - (STEP - 1) * D), FID_INPUT_DATE_2: ymd(b), FID_PERIOD_DIV_CODE: "D", FID_ORG_ADJ_PRC: "0" }), "daily");
+    for (const x of j.output2 || []) {
+      const c = +x.stck_clpr;
+      if (!/^\d{8}$/.test(x.stck_bsop_date || "") || !(c > 0)) continue;
+      const o = +x.stck_oprc || c, h = +x.stck_hgpr || Math.max(o, c), l = +x.stck_lwpr || Math.min(o, c);      // 거래정지일은 시·고·저가 0
+      by[x.stck_bsop_date] = [x.stck_bsop_date, o, h, l, c, +x.acml_vol || 0];
+    }
+  };
+  for (let i = 0; i < n; i += 3) await Promise.all([i, i + 1, i + 2].filter((k) => k < n).map(one));
+  const v = Object.keys(by).sort().map((k) => by[k]);
+  if (days.size > 200) days.clear();
+  days.set(key, { at: Date.now(), v });
+  return v;
 }
 
 /** 이 사이트에서 로그인한 허용 계정인지 — 다른 앱이 받은 구글 토큰은 aud가 달라 막힌다. */
@@ -123,12 +158,13 @@ async function prefs(req, env) {
 let health = null;
 async function check(env) {
   if (health && Date.now() - health.at < 60000) return health.v;
-  const v = { keys: !!(val(env.KIS_APP_KEY) && val(env.KIS_APP_SECRET)), kv: !!env.KV, allow: !!val(env.ALLOW_EMAIL), token: false, quote: false };
+  const v = { keys: !!(val(env.KIS_APP_KEY) && val(env.KIS_APP_SECRET)), kv: !!env.KV, allow: !!val(env.ALLOW_EMAIL), token: false, quote: false, daily: false };
   if (v.keys) {
     try {
       await kisToken(env);
       v.token = true;
       v.quote = !!(await quote(env, ["005930"]))["005930"];
+      v.daily = (await daily(env, "005930", ymd(Date.now() + 9 * 3600000), 1)).length > 0;
     } catch (e) { v.error = e instanceof Fail ? e.message : "network"; }
   }
   health = { at: Date.now(), v };
@@ -153,7 +189,13 @@ export default {
         const codes = [...new Set((url.searchParams.get("codes") || "").split(","))].filter((c) => /^[0-9A-Z]{6}$/.test(c)).slice(0, MAX);
         return send({ at: Date.now(), q: codes.length ? await quote(env, codes) : {} });
       }
-      return send({ name: "stkler-price" });
+      if (url.pathname === "/daily") {                                 // ?code=005930&to=20261224&n=6
+        if (!(await user(req, env)).ok) throw new Fail(403, "not_allowed");
+        const q = url.searchParams, code = q.get("code") || "", to = q.get("to") || "", n = Math.min(6, Math.max(1, Math.floor(+q.get("n")) || 1));
+        if (!/^[0-9A-Z]{6}$/.test(code) || !/^20\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(to)) throw new Fail(400, "bad_query");
+        return send({ at: Date.now(), step: STEP * n, d: await daily(env, code, to, n) });
+      }
+      return send({ name: "stkler-price", v: 2 });
     } catch (e) {
       return send({ error: e instanceof Fail ? e.message : "network" }, e instanceof Fail ? e.status : 502);      // 예외 글에는 주소·키가 섞일 수 있어 그대로 내보내지 않는다
     }

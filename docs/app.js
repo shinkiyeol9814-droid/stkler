@@ -334,7 +334,7 @@
       if (changed) renderRecent(page);
       if (changed) drawHead(page);
       else if (state.cache.get(page) && document.querySelector(".co-head")) showUpdated(state.cache.get(page));
-      if (page === "watch") window.dispatchEvent(new Event("stk:live"));
+      if (page === "watch" || changed) window.dispatchEvent(new Event("stk:live"));
     } catch { liveWait = Date.now() + Math.min(300000, 30000 * ++liveFails); }      // 잠깐 쉬었다 다시
     finally { liveBusy = false; }
   }
@@ -1159,6 +1159,135 @@
     promise.then((v) => { if (!s.isConnected) return; s.innerHTML = ""; draw(s, v); })
       .catch((e) => { if (e instanceof AuthError) return logout(e.message, e.noAccess); if (s.isConnected) s.innerHTML = `<div class="card"><div class="loading err">${esc(e.message)}</div></div>`; });
   }
+  // ---- 일봉(worker/price.js의 /daily, 증권사 수정주가) — 시트에 저장하지 않고 보는 종목만 그때 받는다. 시세가 허용된 계정만.
+  const dayBox = new Map();                      // 코드 → {at, d: [[날짜, 시, 고, 저, 종, 거래량]], from: 다음에 거꾸로 받을 끝 날짜, end: 상장일까지 다 받음}
+  const ymdOf = (ms) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+  const todayKst = () => ymdOf(Date.now() + 9 * 3600000);
+  /** years년 치가 될 때까지 이어 받는다 */
+  async function dailyOf(code, years) {
+    let b = dayBox.get(code);
+    if (!b || Date.now() - b.at > 600000) b = { at: Date.now(), d: [], from: todayKst(), end: false };
+    const want = ymdOf(Date.now() - years * 365.25 * 86400000);
+    while (!b.end && b.from > want) {
+      const local = CFG.API_URL === "local", token = state.token;
+      if (!local && (!CFG.PRICE_URL || !token)) throw new Error("일봉을 받을 수 없습니다.");
+      const r = await fetch(local ? `local/daily_${code}.json` : `${CFG.PRICE_URL}/daily?code=${code}&to=${b.from}&n=6`,
+        { cache: "no-store", ...(local ? {} : { headers: { Authorization: `Bearer ${token.access_token}` } }), signal: AbortSignal.timeout(20000) }).catch(() => null);
+      if (r && (r.status === 401 || r.status === 403)) throw new Error("일봉은 실시간 시세가 허용된 계정에서만 볼 수 있습니다.");
+      const j = r?.ok ? await r.json().catch(() => null) : null;
+      if (!Array.isArray(j?.d)) { if (b.d.length) break; throw new Error("일봉을 받지 못했습니다. 잠시 뒤 다시 열어 주세요."); }      // 앞부분을 받았으면 그것만으로 그린다
+      b = { ...b, d: [...j.d, ...b.d], end: local || !j.d.length };
+      const f = b.from;
+      b.from = ymdOf(Date.UTC(+f.slice(0, 4), +f.slice(4, 6) - 1, +f.slice(6)) - (j.step || 810) * 86400000);
+      dayBox.set(code, b);
+    }
+    if (!b.d.length) throw new Error("이 종목은 일봉 자료가 없습니다.");
+    return b.d;
+  }
+  /** 일봉을 주봉·월봉으로 묶는다 — 날짜는 그 주·달의 마지막 거래일 */
+  function barsOf(d, per) {
+    if (per === "D") return d;
+    const out = [];
+    let last = null;
+    for (const x of d) {
+      const t = Date.UTC(+x[0].slice(0, 4), +x[0].slice(4, 6) - 1, +x[0].slice(6)) / 86400000;
+      const k = per === "M" ? x[0].slice(0, 6) : Math.floor((t + 3) / 7);         // 1970-01-01이 목요일 → +3이면 월요일부터 한 주
+      if (k !== last) { out.push(x.slice()); last = k; continue; }
+      const b = out[out.length - 1];
+      b[0] = x[0]; b[2] = Math.max(b[2], x[2]); b[3] = Math.min(b[3], x[3]); b[4] = x[4]; b[5] += x[5];
+    }
+    return out;
+  }
+  const MAS = [[5, "--s4"], [20, "--s5"], [60, "--s3"], [120, "--s7"]];
+  function candleCard(g, code) {
+    const el = document.createElement("div");
+    el.className = "card wide candle";
+    el.innerHTML = `<h3>주가 차트</h3><div class="sub">수정주가 · 이동평균선 5·20·60·120 · 아래는 거래량</div><div class="cd-ctl"></div><div class="body"><div class="loading">불러오는 중…</div></div>
+      <div class="note">한국투자증권 시세 · 액면분할 등을 반영한 가격이라 옛 가격은 당시 값과 다를 수 있습니다.</div>`;
+    g.appendChild(el);
+    const body = $(".body", el), ctl = $(".cd-ctl", el);
+    let per = LS.get("cd:per", "D"), yrs = LS.get("cd:yrs", 1), chart = null, bars = [], turn = 0;
+    const seg = (name, items, cur) => `<div class="seg" data-cd="${name}">${items.map(([v, t]) => `<button data-v="${v}" class="${String(v) === String(cur) ? "on" : ""}">${t}</button>`).join("")}</div>`;
+    const day = (s) => `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6)}`;
+    const ma = (n) => { let t = 0; return bars.map((x, i) => { t += x[4]; if (i >= n) t -= bars[i - n][4]; return i >= n - 1 ? Math.round((t / n) * 100) / 100 : null; }); };
+    const candle = (x) => [x[1], x[4], x[3], x[2]];                    // echarts 순서: 시·종·저·고
+    el._tsv = () => [["날짜", "시가", "고가", "저가", "종가", "거래량"].join("\t"), ...bars.map((x) => [day(x[0]), ...x.slice(1)].join("\t"))].join("\n");
+    addCopy(el);
+    const draw = () => {
+      if (chart) { state.charts = state.charts.filter((x) => x !== chart); chart.dispose(); chart = null; }
+      const from = ymdOf(Date.now() - yrs * 365.25 * 86400000), first = Math.max(0, bars.findIndex((x) => x[0] >= from));
+      if (state.view === "table") {
+        body.innerHTML = `<div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="tbl"><thead><tr>${["날짜", "종가", "등락률", "시가", "고가", "저가", "거래량"].map((t) => `<th>${t}</th>`).join("")}</tr></thead><tbody>${
+          bars.map((x, i) => ({ x, p: bars[i - 1] })).slice(first).reverse().map(({ x, p }) => { const c = p ? (x[4] / p[4] - 1) * 100 : null;
+            return `<tr><td>${day(x[0])}</td><td>${fmt.n(x[4], 0)}</td><td class="${c > 0 ? "up" : c < 0 ? "down" : ""}">${c == null ? "-" : `${c > 0 ? "+" : ""}${c.toFixed(2)}%`}</td>${[1, 2, 3, 5].map((k) => `<td>${fmt.n(x[k], 0)}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>`;
+        return;
+      }
+      body.innerHTML = `<div class="chart"></div>`;
+      const c = C();
+      chart = EC.init(body.firstChild, null, { renderer: "canvas" });
+      const x = bars.map((r) => day(r[0]).slice(2)), axis = { type: "category", data: x, boundaryGap: true, axisTick: { show: false }, axisLine: { lineStyle: { color: c.line } } };
+      chart.setOption({
+        animation: false, legend: { top: 0 },
+        grid: [{ left: 10, right: 62, top: 14, height: "60%" }, { left: 10, right: 62, bottom: 62, height: "14%" }],
+        xAxis: [{ ...axis, axisLabel: { show: false } }, { ...axis, gridIndex: 1, axisLabel: { color: c.muted, fontSize: 11, hideOverlap: true, alignMinLabel: "left" } }],
+        yAxis: [{ scale: true, position: "right", splitNumber: 5, splitLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11, formatter: (v) => fmt.n(v, 0) } },
+          { gridIndex: 1, position: "right", splitNumber: 2, splitLine: { show: false }, axisLabel: { show: false } }],
+        axisPointer: { link: [{ xAxisIndex: "all" }] },
+        dataZoom: [{ type: "inside", xAxisIndex: [0, 1], startValue: first, endValue: bars.length - 1, minValueSpan: 15, zoomOnMouseWheel: "ctrl", moveOnMouseWheel: false },
+          { type: "slider", xAxisIndex: [0, 1], startValue: first, endValue: bars.length - 1, minValueSpan: 15, height: 20, bottom: 8, left: 10, right: 62, showDetail: false, brushSelect: false,
+            borderColor: c.line, fillerColor: "rgba(128,140,160,.18)", dataBackground: { lineStyle: { color: c.muted }, areaStyle: { opacity: .1 } } }],
+        tooltip: { trigger: "axis", axisPointer: { type: "cross", label: { show: false } }, backgroundColor: c.surface2, borderColor: c.line, textStyle: { color: c.text, fontSize: 12 },
+          formatter: (ps) => {
+            const i = ps[0].dataIndex, r = bars[i], p = bars[i - 1], ch = p ? (r[4] / p[4] - 1) * 100 : null;
+            const row = (a, b, col) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${c.muted}">${a}</span><b${col ? ` style="color:${col}"` : ""}>${b}</b></div>`;
+            return `<div>${day(r[0])}</div>${row("종가", `${fmt.n(r[4], 0)}${ch == null ? "" : ` (${ch > 0 ? "+" : ""}${ch.toFixed(2)}%)`}`, ch > 0 ? c.up : ch < 0 ? c.down : "")}${row("시가", fmt.n(r[1], 0))}${row("고가", fmt.n(r[2], 0))}${row("저가", fmt.n(r[3], 0))}${row("거래량", fmt.n(r[5], 0))}${
+              ps.filter((q) => /^\d+$/.test(q.seriesName) && q.value != null).map((q) => row(`이평 ${q.seriesName}`, fmt.n(q.value, 0))).join("")}`;
+          } },
+        series: series(c),
+      });
+      state.charts.push(chart);
+    };
+    const series = (c) => [
+      { type: "candlestick", id: "k", data: bars.map(candle), itemStyle: { color: c.up, color0: c.down, borderColor: c.up, borderColor0: c.down }, barMaxWidth: 14 },
+      ...MAS.map(([n, v]) => ({ type: "line", id: `m${n}`, name: String(n), data: ma(n), symbol: "none", silent: true, itemStyle: { color: css(v) }, lineStyle: { width: 1.4, color: css(v) } })),
+      { type: "bar", id: "v", xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 14, data: bars.map((r) => ({ value: r[5], itemStyle: { color: r[4] >= r[1] ? c.up : c.down, opacity: .6 } })) }];
+    /** 장중이면 마지막 봉을 실시간 가격으로 — 오늘 봉이 있을 때만(휴장일에 없는 봉을 만들지 않는다) */
+    const touch = () => {
+      const v = live.get(code), d = dayBox.get(code)?.d, b = d?.[d.length - 1];
+      if (!v || Date.now() - v.at > 60000 || !b || b[0] !== todayKst() || b[4] === v.price) return false;
+      b[4] = v.price; b[2] = Math.max(b[2], v.price); b[3] = Math.min(b[3], v.price);
+      return true;
+    };
+    const load = async () => {
+      const my = ++turn;
+      ctl.innerHTML = seg("per", [["D", "일"], ["W", "주"], ["M", "월"]], per) + seg("yrs", [[0.25, "3개월"], [0.5, "6개월"], [1, "1년"], [3, "3년"], [5, "5년"]], yrs);
+      try {
+        const lead = { D: 0.6, W: 2.4, M: 5 }[per];                    // 120 이동평균이 보이는 구간 처음부터 나오게 앞을 더 받는다(월봉은 5년까지만)
+        await dailyOf(code, yrs + lead);
+        if (my !== turn || !el.isConnected) return;
+        touch();
+        bars = barsOf(dayBox.get(code).d, per);
+        draw();
+      } catch (e) { if (my === turn && el.isConnected) body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    };
+    ctl.addEventListener("click", (e) => {
+      const b = e.target.closest("button"), k = b?.parentElement.dataset.cd;
+      if (!b) return;
+      if (k === "per") { per = b.dataset.v; if (per === "W" && yrs < 1) yrs = 1; if (per === "M" && yrs < 3) yrs = 3; }      // 봉이 몇 개 안 되면 뜻이 없다
+      else yrs = +b.dataset.v;
+      LS.set("cd:per", per); LS.set("cd:yrs", yrs);
+      load();
+    });
+    const onLive = () => {
+      if (!el.isConnected) return window.removeEventListener("stk:live", onLive);
+      if (!chart || !touch()) return;
+      bars = barsOf(dayBox.get(code).d, per);
+      chart.setOption({ series: series(C()) });                       // 보던 구간은 그대로 두고 값만
+    };
+    window.addEventListener("stk:live", onLive);
+    load();
+  }
+
   /** 산점도 카드 — 점 [{label, x, y}] 을 시간 순서대로 잇고 마지막 점을 강조한다 */
   function scatterCard(g, title, sub, pts, xName, xf, yf) {
     const el = document.createElement("div");
@@ -1247,6 +1376,7 @@
       card(g, { title: "성장성", sub: "전년 대비 증가율 (영업이익은 전년이 흑자일 때만)", data: d, fmt: fmt.pct, auto: true, series: [
         { name: "매출액 증가율", key: "gRev" }, { name: "영업이익 증가율", key: "gOp" }] });
     },
+    candle: (g, co) => candleCard(g, co.code),
     price: (g, co) => {
       const d = monthlyValuation(co).slice(-state.span * 12);
       card(g, { title: "주가", sub: "월봉 종가", data: d, fmt: fmt.won, scale: true, series: [
@@ -1970,7 +2100,7 @@
     "return/tsr": [[null, ["totalReturn"]]],
     "return/buyback": [[null, ["treasury", "tsHold", "tsMoves", "tsDecision", "sharesTrend", "buyback"]]],
     "return/holder": [[null, ["ownerMix", "holders", "major5", "minority", "sharesTrend"]]],
-    stock: [[null, ["price", "retTable", "volume", "foreign"]], ["투자자별 매매", ["investor"]], ["내부자 · 5% 주주", ["insider", "major5"]], [null, ["sharesTrend"]]],
+    stock: [[null, ["candle"]], [null, ["price", "retTable", "volume", "foreign"]], ["투자자별 매매", ["investor"]], ["내부자 · 5% 주주", ["insider", "major5"]], [null, ["sharesTrend"]]],
     consensus: [[null, ["estimate", "qEstimate", "targetDist", "surprise", "consHist"]]],
   };
 

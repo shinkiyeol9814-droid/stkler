@@ -131,6 +131,8 @@ table.stmt tr.lv2 td:first-child { padding-left: 36px; color: var(--muted); }
 .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--muted); }
 .seg button.on { background: var(--surface2); color: var(--text); font-weight: 600; }
+.card.candle .chart { height: 420px; }
+.cd-ctl { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
 .ctrl .sp { flex: 1; }
 
 /* 카드 */
@@ -483,6 +485,7 @@ table.dc-t th:nth-child(n) { width: 32%; text-align: left; } table.dc-t th:nth-c
   .card { padding: 12px 12px 8px; }
   .card h3 { flex-wrap: wrap; gap: 2px 8px; }
   .card .chart { height: 250px; }
+  .card.candle .chart { height: 340px; }
   .card .vchart { height: 320px; }
   .card .empty { height: 130px; }
   .loading { padding: 40px 16px; }
