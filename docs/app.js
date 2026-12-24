@@ -55,9 +55,9 @@
 
   // ---------------- 진행률: 시트 읽기마다 받은 바이트를 세고, 지난번 크기(localStorage stk:sz)를 분모로 쓴다
   const NET_NAMES = { universe: "종목 목록", company: "기업 데이터", screen: "지표 표", own: "주주·자사주", flow_s: "투자자별 매매",
-    biz: "사업보고서", market: "시장 지표", sector: "업종", disclosure: "공시", prelim: "실적발표", research: "리포트", news: "뉴스", signal: "투자신호" };
+    biz: "사업보고서", market: "시장 지표", sector: "업종", disclosure: "공시", prelim: "실적발표", research: "리포트", target: "목표주가", news: "뉴스", signal: "투자신호" };
   const NET_GUESS = { universe: 150e3, company: 40e3, screen: 2e6, own: 30e3, flow_s: 12e3, biz: 40e3, market: 400e3,
-    sector: 10e3, disclosure: 2e6, prelim: 250e3, research: 400e3, news: 60e3, signal: 60e3 };      // 처음 읽을 때의 어림 크기(바이트)
+    sector: 10e3, disclosure: 2e6, prelim: 250e3, research: 400e3, news: 60e3, signal: 60e3, target: 700e3 };      // 처음 읽을 때의 어림 크기(바이트)
   const net = { jobs: new Map(), seq: 0, sz: LS.get("sz", {}), tm: LS.get("tm", {}), hide: 0, tick: 0 };
   function netKey(range) {                    // 'company!C123' → 'company!C' (같은 꼴의 읽기끼리 크기를 기억)
     const [tab, a = ""] = range.split("!");
@@ -1641,7 +1641,7 @@
       const c = co.code;
       const items = [
         ...(dis || []).filter((r) => r.code === c).map((r) => ({ d: String(r.date), k: "공시", t: `${r.cat ? "[" + r.cat + "] " : ""}${r.title}`, u: `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rcept_no}` })),
-        ...(res || []).filter((r) => r.code === c).map((r) => ({ d: String(r.date), k: "리포트", t: `${r.title} · ${r.broker || ""}`, u: `https://m.stock.naver.com/research/${r.kind}/${r.id}` })),
+        ...(res || []).filter((r) => r.code === c).map((r) => ({ d: String(r.date), k: "리포트", t: `${r.title} · ${r.broker || ""}`, u: reportUrl(r) })),
         ...(sig || []).filter((r) => r.code === c).map((r) => ({ d: String(r.date), k: "신호", t: r.text, u: "" })),
       ].sort((a, b) => (a.d < b.d ? 1 : -1));
       const tabs = ["전체", "공시", "리포트", "신호"];
@@ -2833,7 +2833,7 @@
     const D = (dis || []).map((r) => ({ d: String(r.date), no: String(r.rcept_no), code: r.code, cat: r.cat, k: r.cat || "공시", name: r.name, t: r.title,
       u: `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rcept_no}` }));
     const R = (res || []).filter((r) => watch.has(r.code)).map((r) => ({ d: String(r.date), no: "", k: "리포트", name: r.name, t: `${r.title} · ${r.broker || ""}`,
-      u: `https://m.stock.naver.com/research/${r.kind}/${r.id}` }));
+      u: reportUrl(r) }));
     const MAJOR = new Set(["실적", "주주가치", "계약·투자", "자본구조", "투자위험"]);      // insight.js IMPORTANT와 같다
     const byDay = (f) => (a, b) => (a.d !== b.d ? (a.d < b.d ? 1 : -1) : f(a, b));
     const newest = byDay((a, b) => (a.no < b.no ? 1 : -1));
@@ -2857,11 +2857,131 @@
     draw();
   }
 
-  /** 관심기업 — 지표 표 + 매수/매도 희망가 */
+  // ---- 관심기업 새 소식 — 이미 모으는 탭(공시·잠정실적·리포트·목표주가)을 관심기업으로 걸러 한 줄로 세운다. 읽음 표시는 이 브라우저에만(stk:wn:seen).
+  const reportUrl = (r) => `https://m.stock.naver.com/research/${r.kind === "산업" ? "industry" : "company"}/${r.id}`;
+  const NEWS_DAYS = 30, NEWS_FRESH = 3;          // 목록에 두는 날수 / 처음 보는 종목은 최근 며칠만 '새 소식'으로 친다
+  const NEWS_MAJOR = new Set(["실적", "주주가치", "계약·투자", "자본구조", "투자위험"]);      // insight.js IMPORTANT와 같다
+  const signed = (v) => `${v > 0 ? "+" : ""}${fmt.n(v, 1)}%`;
+  /** 희망가에 닿은 관심기업 — 소식이 아니라 '지금 상태'라 가격이 벗어나면 사라진다 */
+  function wishHits() {
+    const wish = LS.get("wish", {}), uni = new Map(state.universe.map((u) => [u[0], u])), out = [];
+    for (const c of LS.get("watch", [])) {
+      const w = wish[c] || {}, u = uni.get(c), p = u?.[4];
+      if (!(p > 0)) continue;
+      const add = (k, t) => out.push({ id: `w:${k}:${w[k]}`, code: c, name: u[1], d: "", k: "희망가", t: `${t} 희망가 ${fmt.n(w[k])}원 도달 — 현재 ${fmt.n(p)}원`, u: `#/${c}/stock` });
+      if (w.buy > 0 && p <= w.buy) add("buy", "매수");
+      if (w.sell > 0 && p >= w.sell) add("sell", "매도");
+    }
+    return out;
+  }
+  async function watchNews() {
+    const watch = new Set(LS.get("watch", []));
+    if (!watch.size) return { items: [], failed: [] };
+    const T = ["disclosure", "prelim", "research", "target"], failed = [];
+    const got = await Promise.all(T.map((t) => api("insight", { tab: t }).catch((e) => { if (e instanceof AuthError) throw e; return null; })));
+    const [dis, pre, res, tgt] = got.map((x, i) => { if (!x) failed.push(T[i]); return (x || []).filter((r) => watch.has(r.code)); });
+    const from = ymdOf(Date.now() + 9 * 3600000 - NEWS_DAYS * 86400000), day = (r) => String(r.date).replace(/-/g, "");
+    const uni = new Map(state.universe.map((u) => [u[0], u[1]])), items = [];
+    const put = (r, id, k, t, u, cat) => { if (day(r) >= from) items.push({ id, code: r.code, name: uni.get(r.code) || r.name || r.code, d: day(r), k, t, u, cat }); };
+    const dart = (no) => `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${no}`;
+    // 실적발표 — 연결이 있으면 별도는 뺀다. 같은 공시를 공시 목록에서 다시 보이지 않는다
+    const used = new Set();
+    for (const r of pre) {
+      used.add(String(r.rcept_no));
+      if (r.op == null || (r.fs !== "CFS" && pre.some((x) => x.fs === "CFS" && x.code === r.code && x.year === r.year && x.q === r.q))) continue;
+      const py = r.op_py == null ? "" : r.op_py < 0 && r.op > 0 ? "흑자전환" : r.op_py > 0 && r.op < 0 ? "적자전환" : r.op_py > 0 ? `전년 대비 ${signed((r.op / r.op_py - 1) * 100)}` : "";
+      const est = r.e_op > 0 ? `예상 대비 ${signed((r.op / r.e_op - 1) * 100)}` : "";
+      put(r, `d:${r.rcept_no}`, "실적", `${r.year}년 ${r.q}분기 잠정 영업이익 ${fmt.eok(r.op)}${py || est ? ` (${[py, est].filter(Boolean).join(", ")})` : ""}`, dart(r.rcept_no), "실적");
+    }
+    for (const r of dis) if (!used.has(String(r.rcept_no))) put(r, `d:${r.rcept_no}`, "공시", r.title, dart(r.rcept_no), r.cat || "기타");
+    // 목표주가 — 같은 증권사의 바로 앞 리포트와 견준다(1년 보관)
+    const goals = new Map(), last = {};
+    for (const r of tgt.slice().sort((a, b) => (day(a) !== day(b) ? (day(a) < day(b) ? -1 : 1) : a.id - b.id))) {
+      if (!(r.goal > 0)) continue;
+      const k = `${r.code}|${r.broker}`, p = last[k];
+      goals.set(String(r.id), { r, t: !p ? `목표주가 ${fmt.n(r.goal)}원 제시` : p.goal === r.goal ? "" : `목표주가 ${fmt.n(p.goal)} → ${fmt.n(r.goal)}원 (${signed((r.goal / p.goal - 1) * 100)})`, goal: r.goal });
+      last[k] = r;
+    }
+    const titled = new Set();
+    for (const r of res) {
+      const g = goals.get(String(r.id));
+      titled.add(String(r.id));
+      put(r, `r:${r.id}`, g?.t ? "목표주가" : "리포트", `${g?.t ? `${g.t} · ` : ""}${r.title} · ${r.broker || ""}${g && !g.t ? ` (목표 ${fmt.n(g.goal)}원 유지)` : ""}`, reportUrl(r));
+    }
+    for (const [id, g] of goals) if (g.t && !titled.has(id)) put(g.r, `r:${id}`, "목표주가", `${g.t} · ${g.r.broker || ""}`, reportUrl(g.r));
+    items.sort((a, b) => (a.d !== b.d ? (a.d < b.d ? 1 : -1) : a.id < b.id ? 1 : -1));
+    return { items: [...wishHits(), ...items], failed };
+  }
+  /** 안 읽은 소식에 fresh를 단다. 읽은 표시는 {코드: [id…]} — 목록에서 빠진 것은 버린다. 처음 보는 종목은 최근 며칠 것만 새 소식 */
+  function markFresh(items, tidy) {
+    const seen = LS.get("wn:seen", {}), next = {}, edge = ymdOf(Date.now() + 9 * 3600000 - NEWS_FRESH * 86400000);
+    for (const c of LS.get("watch", [])) next[c] = seen[c] ? seen[c].filter((id) => items.some((x) => x.code === c && x.id === id)) : items.filter((x) => x.code === c && x.d && x.d < edge).map((x) => x.id);
+    items.forEach((x) => { x.fresh = !(next[x.code] || []).includes(x.id); });
+    if (tidy && !same(seen, next)) LS.set("wn:seen", next);
+    return items;
+  }
+  function markRead(xs) {
+    const seen = LS.get("wn:seen", {});
+    for (const x of xs) { (seen[x.code] ||= []).includes(x.id) || seen[x.code].push(x.id); x.fresh = false; }
+    LS.set("wn:seen", seen);
+  }
+  const shownNews = (items) => (LS.get("wn:all", false) ? items : items.filter((x) => x.k !== "공시" || NEWS_MAJOR.has(x.cat)));
+  function paintBadge(items) {
+    const n = shownNews(items).filter((x) => x.fresh).length, a = document.querySelector('.nav a[data-nav="watch"]');
+    a.innerHTML = `관심기업${n ? ` <span class="nbadge" title="새 소식 ${n}건">${n > 99 ? "99+" : n}</span>` : ""}`;
+  }
+  let badgeBusy = false;
+  async function newsBadge() {
+    if (badgeBusy || !state.universe.length || (CFG.API_URL !== "local" && !state.token) || document.visibilityState !== "visible") return;
+    badgeBusy = true;
+    try { const { items, failed } = await watchNews(); paintBadge(markFresh(items, !failed.length)); } catch { /* 다음 차례에 다시 */ } finally { badgeBusy = false; }
+  }
+  setInterval(newsBadge, 600000);
+  setTimeout(function first() { if (state.universe.length) newsBadge(); else setTimeout(first, 3000); }, 4000);      // 첫 화면을 다 그린 뒤에
+
+  /** 관심기업 화면 위쪽 카드. 돌려주는 함수는 희망가 도달이 달라졌을 때만 다시 그린다(실시간 시세용) */
+  function newsCard(box) {
+    let items = null, failed = [], on = "전체", hits = "";
+    const KS = ["전체", "실적", "목표주가", "공시", "리포트", "희망가"], sig = () => wishHits().map((x) => x.code + x.id).join();
+    box.innerHTML = `<h3>새 소식</h3><div class="muted small">불러오는 중…</div>`;
+    const draw = () => {
+      const all = shownNews(items), xs = all.filter((x) => on === "전체" || x.k === on), n = all.filter((x) => x.fresh).length, top = box.querySelector(".hnews")?.scrollTop || 0;
+      box.innerHTML = `<h3>새 소식 ${n ? `<span class="nbadge">${n}</span>` : ""}</h3>
+        <div class="sub">최근 ${NEWS_DAYS}일 · 색 띠가 있는 줄이 아직 안 본 소식</div>
+        <div class="wn-ctl"><div class="seg">${KS.map((k) => `<button type="button" data-k="${k}" class="${k === on ? "on" : ""}">${k} ${k === "전체" ? all.length : all.filter((x) => x.k === k).length}</button>`).join("")}</div>
+          <label class="chk"><input type="checkbox" ${LS.get("wn:all", false) ? "" : "checked"}> 주요 공시만</label>
+          ${n ? `<button type="button" class="wn-read">모두 읽음</button>` : ""}</div>
+        ${xs.length ? `<div class="hnews">${xs.slice(0, 200).map((x) => `<a class="${x.fresh ? "fresh" : ""}" data-i="${items.indexOf(x)}" href="${esc(x.u)}" ${x.u.startsWith("#") ? "" : `target="_blank" rel="noopener"`} title="${esc(x.t)}">
+          <span class="muted small">${x.d ? esc(mmdd(x.d)) : "지금"}</span><span class="tag">${x.k}</span><b>${esc(x.name)}</b><span>${esc(x.t)}</span></a>`).join("")}</div>` : `<div class="muted small">해당하는 소식이 없습니다.</div>`}
+        ${failed.length ? `<div class="note">${failed.map((t) => ({ disclosure: "공시", prelim: "실적발표", research: "리포트", target: "목표주가" })[t]).join("·")}을(를) 불러오지 못해 빠져 있습니다.</div>` : ""}`;
+      const l = box.querySelector(".hnews");
+      if (l) l.scrollTop = top;
+      paintBadge(items);
+    };
+    box.onclick = (e) => {
+      const k = e.target.closest(".seg button"), a = e.target.closest("a[data-i]");
+      if (k) { on = k.dataset.k; draw(); } else if (e.target.closest(".wn-read")) { markRead(shownNews(items).filter((x) => x.fresh)); draw(); } else if (a) { markRead([items[+a.dataset.i]]); draw(); }
+    };
+    box.onchange = (e) => { if (e.target.type === "checkbox") { LS.set("wn:all", !e.target.checked); draw(); } };
+    watchNews().then((r) => {
+      if (!box.isConnected) return;
+      failed = r.failed; hits = sig();
+      items = markFresh(r.items, !failed.length);
+      draw();
+    }).catch((e) => { if (e instanceof AuthError) return logout(e.message, e.noAccess); if (box.isConnected) box.innerHTML = `<h3>새 소식</h3><div class="muted small">${esc(e.message)}</div>`; });
+    return () => {
+      if (!items || sig() === hits) return;
+      hits = sig();
+      items = markFresh([...wishHits(), ...items.filter((x) => x.k !== "희망가")], !failed.length);
+      draw();
+    };
+  }
+
+  /** 관심기업 — 새 소식 + 지표 표 + 매수/매도 희망가 */
   async function showWatch() {
     const watch = LS.get("watch", []);
     const view = $("#view");
-    if (!watch.length) { view.innerHTML = `<div class="home"><h2>관심기업</h2><p class="muted">종목 화면에서 ★를 눌러 추가하세요.</p></div>`; return; }
+    if (!watch.length) { paintBadge([]); view.innerHTML = `<div class="home"><h2>관심기업</h2><p class="muted">종목 화면에서 ★를 눌러 추가하세요.</p></div>`; return; }
     view.innerHTML = `<div class="home"><h2>관심기업</h2><div class="loading">지표를 불러오는 중…</div></div>`;
     let scr = [];
     try { scr = (await api("screen")) || []; } catch { /* 표 없이 목록만 */ }
@@ -2883,18 +3003,21 @@
     }).join("");
     const draw = () => {
       view.innerHTML = `<div class="home"><h2>관심기업 <span class="muted small">${watch.length}개 · <span id="wSync">${syncNote()}</span> · <span id="wAt">${esc(priceLabel(watch))}</span></span></h2>
-        <section class="card wide" style="padding:0"><h3 style="padding:14px 16px 0">지표</h3><div class="tbl-wrap" style="max-height:none"><table class="data scr-t"><thead><tr><th class="l">기업</th>
+        <section class="card wide" id="wNews"></section>
+        <section class="card wide" id="wTable" style="padding:0"><h3 style="padding:14px 16px 0">지표</h3><div class="tbl-wrap" style="max-height:none"><table class="data scr-t"><thead><tr><th class="l">기업</th>
         ${COLS.map(([, n]) => `<th>${n}</th>`).join("")}<th>매수 희망가</th><th>괴리</th><th>매도 희망가</th><th>괴리</th></tr></thead><tbody>${body()}</tbody></table></div></section></div>`;
-      addCopy($(".card", view));
+      addCopy($("#wTable", view));
     };
     draw();
+    const reNews = newsCard($("#wNews", view));
     const onLive = () => {                       // 실시간 시세 — 표 줄만 바꾼다(희망가를 적는 중이면 건너뛴다)
       const at = view.querySelector("#wAt");
       if (!at) return window.removeEventListener("stk:live", onLive);
       at.textContent = priceLabel(watch);
+      reNews();
       if (view.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
       by = Object.fromEntries(withPrice(scr).map((r) => [r.code, r]));
-      view.querySelector("table tbody").innerHTML = body();
+      view.querySelector("#wTable tbody").innerHTML = body();
     };
     window.addEventListener("stk:live", onLive);
     const onSync = () => {
@@ -2910,7 +3033,8 @@
       wish = LS.get("wish", {});                 // 그사이 다른 기기의 값이 들어왔을 수 있다
       (wish[c] ||= {})[i.dataset.k] = v;
       LS.set("wish", wish);
-      draw();
+      view.querySelector("#wTable tbody").innerHTML = body();
+      reNews();
     };
   }
 
@@ -3074,6 +3198,7 @@
       w = w.includes(c) ? w.filter((x) => x !== c) : [c, ...w];
       LS.set("watch", w);
       star.classList.toggle("on", w.includes(c));
+      newsBadge();
       return;
     }
     const un = e.target.closest("[data-unrecent]");
