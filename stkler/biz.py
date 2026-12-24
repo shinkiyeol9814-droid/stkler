@@ -173,8 +173,10 @@ def revenue(txt):
     m = re.search(r"<TITLE[^>]*>[^<]*요약\s*재무\s*정보[^<]*</TITLE>", txt)
     if not m:
         return None
+    mult = None                                       # 단위는 첫 표 앞에만 적고 매출은 둘째 표에 있는 회사(KCC) — 표에 단위가 없으면 앞 표의 단위를 잇는다
     for tm in _TABLE.finditer(txt, m.end(), m.end() + 600000):      # 요약표가 비어 있으면 바로 뒤의 손익계산서
         g = grid(tm.group(0))
+        mult = table_unit(txt, tm.start(), g)[0] or mult
         i = next((i for i, r in enumerate(g) if r and _REV_ROW.match(r[0].replace(" ", ""))), None)
         if not i:
             continue
@@ -183,7 +185,6 @@ def revenue(txt):
         if not cols:
             continue
         v = num(r[_pick_cur(labels, cols)])           # 3개월·누적이 나란하면 누적
-        mult, _ = table_unit(txt, tm.start(), g)
         if mult is None or v * mult > 1e15:           # 단위가 없거나 '백만원'이라 적고 원으로 적은 표(마음AI) — 1,000조원이 넘는 매출은 없다
             mult = 1.0
         if v * mult >= 1e8:
