@@ -37,6 +37,7 @@
     unit: LS.get("unit", "TTM"),     // TTM | Q | Y
     span: LS.get("span", 10),        // 5 | 10 (년)
     view: LS.get("view", "chart"),   // chart | table
+    est: LS.get("est", "1"),         // "1" 그래프 뒤에 증권사 추정치를 이어 보기 | "0" 실적만
     charts: [],
   };
   try {
@@ -698,6 +699,65 @@
     return y.slice(-span).map((r) => ({ ...r, label: `${r.y}${r.pv ? PV : ""}`, key: `${r.y}12` }));
   }
 
+  /** 증권사 추정(co.N의 est 줄 — 연간 3개년·분기 3분기, 순이익은 지배기업 몫)을 실적 시계열 d(series) 뒤에 이어 붙인다. {..., est: 1, label "26.12(E)"}
+   *  실적의 바로 다음 기간부터 끊기지 않는 만큼만. 4분기 누적은 실적 분기와 추정 분기를 더한다. 실적에 없는 항목(은행의 매출)은 붙이지 않는다. */
+  const EST = ["revenue", "op", "np"];
+  function estOf(co, unit, last) {
+    const by = Object.fromEntries(rows(co.N).filter((r) => r.est && r.freq === unit && EST.some((k) => r[k] != null)).map((r) => [String(r.period), r]));
+    const next = (p) => (unit === "Y" ? `${+p.slice(0, 4) + 1}12` : nextQ(p)), out = [];
+    for (let p = next(last.key); by[p]; p = next(p)) {
+      const o = { key: p, est: 1, label: `${unit === "Y" ? p.slice(0, 4) : `${p.slice(2, 4)}.${p.slice(4)}`}(E)` };
+      for (const k of EST) o[k] = last[k] == null ? null : by[p][k] ?? null;
+      out.push(o);
+    }
+    return out;
+  }
+  function withEst(co, d, unit = state.unit) {
+    if (state.est !== "1" || !d.length || d.fromNaver) return d;
+    const last = d[d.length - 1];
+    let add;
+    if (unit === "TTM") {
+      const q = series(co, "Q", 3);
+      if (q[q.length - 1]?.key !== last.key) return d;
+      const n = q.length, all = [...q, ...estOf(co, "Q", q[n - 1])];
+      add = all.slice(n).map((r, i) => {
+        const w = all.slice(n + i - 3, n + i + 1), o = { ...r };
+        for (const k of EST) o[k] = w.length === 4 && last[k] != null && w.every((x) => x[k] != null) ? w.reduce((a, x) => a + x[k], 0) : null;
+        return o;
+      });
+    } else add = estOf(co, unit, last);
+    return [...d, ...add.filter((r) => EST.some((k) => r[k] != null))];
+  }
+
+  /** 월별 배수·밴드의 앞날 — 이번 달 뒤부터 내년 12월까지 [{ym, label "27.03(E)", est, np, op, rev, cap: null, now: 지금 시가총액}].
+   *  값은 추정으로 낸 4분기 누적(분기 추정 3분기)과 연간 추정을 달마다 곧게 이은 것. */
+  function estMonths(co, mv) {
+    if (state.est !== "1" || !mv.length) return [];
+    const end = mv[mv.length - 1], now = mv.filter((r) => r.cap != null).slice(-1)[0]?.cap ?? null;
+    const src = { ...co, Q: co.Q0 || co.Q }, act = series(src, "TTM", 3), last = act[act.length - 1];
+    if (!last || act.fromNaver) return [];
+    const pts = [{ ...last, np: last.np_ctrl ?? last.np }, ...withEst(src, act, "TTM").filter((r) => r.est)];
+    for (const r of rows(co.N).filter((r) => r.freq === "Y" && r.est).sort((a, b) => (a.period < b.period ? -1 : 1))) if (String(r.period) > pts[pts.length - 1].key) pts.push({ ...r, key: String(r.period) });
+    const mi = (ym) => +ym.slice(0, 4) * 12 + +ym.slice(4) - 1;
+    const at = (k, ym) => {
+      const p = pts[0][k] == null ? [] : pts.filter((r) => r[k] != null), i = p.findIndex((r) => r.key >= ym);
+      if (i < 0 || !p.length) return null;
+      if (!i) return p[0][k];
+      const a = mi(p[i - 1].key), b = mi(p[i].key);
+      return p[i - 1][k] + ((p[i][k] - p[i - 1][k]) * (mi(ym) - a)) / (b - a);
+    };
+    const out = [], stop = `${+end.ym.slice(0, 4) + 1}12`;
+    for (let ym = addMonths(end.ym, 1); ym <= stop; ym = addMonths(ym, 1)) {
+      const o = { ym, est: 1, label: `${ym.slice(2, 4)}.${ym.slice(4)}(E)`, close: null, cap: null, now, np: at("np", ym), op: at("op", ym), rev: at("revenue", ym) };
+      const x = (v) => (v > 0 && now ? now / v : null);
+      out.push({ ...o, per: x(o.np), por: x(o.op), psr: x(o.rev) });
+    }
+    return out;
+  }
+  /** 배수 추이 카드의 줄 — 뒤쪽 추정 구간은 '지금 시가총액 ÷ 추정치' */
+  const NOWCAP = "추정 구간 = 지금 시가총액 ÷ 예상 실적";
+  const multiples = (co) => { const mv = monthlyValuation(co); return [...mv.slice(-state.span * 12), ...estMonths(co, mv)]; };
+
   /** 월별 주가 + TTM 이익/자본으로 만든 PER·PBR·시총 */
   function monthlyValuation(co) {
     const shares = co.shares?.issued || (co.snap?.mktcap && co.snap?.price ? co.snap.mktcap / co.snap.price : null);
@@ -826,7 +886,7 @@
   /** 가로축에 적을 기간 고르기 — 가장 최근 기간은 늘 적고, 거기서부터 거꾸로 같은 간격으로 건너뛴다.
    *  분기는 한 분기 걸러(26.09 · 26.03 · 25.09 …), 자리가 모자라면 간격을 더 벌린다. 추정(E)이 붙은 차트는 마지막 실적이 기준. */
   function axisStep(labels, plot) {
-    const ym = labels.map((s) => { const m = /^(\d\d)\.(\d\d)(\(E\))?$/.exec(s); return m && +m[2] >= 1 && +m[2] <= 12 ? +m[1] * 12 + +m[2] : null; });
+    const ym = labels.map((s) => { const m = /^(\d\d)\.(\d\d)(\((?:E|잠정)\))?$/.exec(s); return m && +m[2] >= 1 && +m[2] <= 12 ? +m[1] * 12 + +m[2] : null; });
     const gaps = ym.slice(1).map((v, i) => (v != null && ym[i] != null ? v - ym[i] : 0));
     const mostly = (n) => gaps.length > 0 && gaps.filter((x) => x === n).length * 2 > gaps.length;
     const steps = mostly(3) ? [2, 4, 8, 12, 16, 20] : mostly(1) ? [1, 2, 3, 6, 12, 24, 36, 60] : [1, 2, 3, 4, 5, 10, 20, 50, 100, 250, 500, 1000];
@@ -861,7 +921,7 @@
           opt.xAxis.axisLabel = { ...opt.xAxis.axisLabel, ...ticks() };
         }
         if (opt.legend?.top === 0 && Array.isArray(opt.series)) {
-          const ser = opt.series.filter((x) => x.name), two = ser.some((x) => x.yAxisIndex === 1);
+          const ser = opt.series.filter((x) => x.name && !x.sub), two = ser.some((x) => x.yAxisIndex === 1);
           const side = (x) => (two ? ` (${x.yAxisIndex === 1 ? "우" : "좌"})` : "");
           opt.legend = { show: false };
           if (opt.grid) opt.grid.top = 14;
@@ -945,6 +1005,8 @@
     // 잠정실적엔 매출·영업이익·순이익만 있다 — 앞 기간엔 있던 다른 항목이 비면 그 기간을 뺀다(반쪽짜리 막대가 그려진다)
     data = data.filter((r, i) => !r.pv || !i || o.series.every((s) => r[s.key] != null || data[i - 1][s.key] == null || /^(revenue|op|np)$/.test(s.key)));
     if (data.some((r) => r.pv)) el.insertAdjacentHTML("beforeend", `<div class="note">${PV} 회사가 공시한 잠정실적 — 분기·사업보고서가 나오면 확정 값으로 바뀝니다.</div>`);
+    while (data.length && data.every((r) => r.est)) data = [];           // 실적이 하나도 없으면 추정만 그리지 않는다
+    if (data.some((r) => r.est)) el.insertAdjacentHTML("beforeend", `<div class="note">(E) 증권사 추정 평균 — 빗금 막대·점선${o.estNote ? `. ${esc(o.estNote)}` : ""}</div>`);
     if (o.gaps && data.length) {                 // 시간 축: 처음~끝 사이의 빈 기간은 빈 칸으로 남긴다
       const all = o.data, a = all.indexOf(data[0]), b = all.indexOf(data[data.length - 1]);
       data = all.slice(a, b + 1);
@@ -990,11 +1052,20 @@
         type: "value", scale: !!o.scale, splitNumber: 4, max: o.max,
         splitLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11, formatter: (v) => f(v) },
       },
-      series: ser.map((s, i) => {
+      series: ser.flatMap((s, i) => {
         const color = s.color || c.s[i % 8];
+        const hatch = { symbol: "rect", dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: Math.PI / 4, color: "rgba(255,255,255,.55)" };
         const pv = (r) => ({ value: r[s.key], ...(s.type === "line" ? { symbol: "emptyCircle", symbolSize: 9 } : { itemStyle: { opacity: .55, borderColor: color, borderWidth: 1.5, borderType: "dashed" } }) });      // 잠정은 옅은 점선 막대·빈 동그라미
-        const base = { name: s.name, data: data.map((r) => (r.pv && r[s.key] != null ? pv(r) : r[s.key] ?? null)), itemStyle: { color }, yAxisIndex: two && s.right ? 1 : 0, z: s.type === "line" ? 3 : 2,
+        const base = { name: s.name, data: data.map((r) => (r[s.key] == null ? null : r.pv ? pv(r) : r.est && s.type !== "line" ? { value: r[s.key], itemStyle: { opacity: .75, decal: hatch } } : r[s.key])), itemStyle: { color }, yAxisIndex: two && s.right ? 1 : 0, z: s.type === "line" ? 3 : 2,
           ...(s.fmt ? { tooltip: { valueFormatter: (v) => s.fmt(v) } } : {}) };
+        const e0 = s.type === "line" ? data.findIndex((r) => r.est && r[s.key] != null) : -1;
+        if (e0 > 0) {                            // 실적은 실선, 추정은 점선 — 본래 계열은 선 없이 점·말풍선만 맡고, 선은 두 도막으로 따로 긋는다
+          const j = data.slice(0, e0).findLastIndex((r) => r[s.key] != null);
+          const part = (keep, type) => ({ name: s.name, sub: true, type: "line", data: data.map((r, k) => (keep(k) ? r[s.key] ?? null : null)), yAxisIndex: base.yAxisIndex, z: 3, symbol: "none", connectNulls: true, silent: true,
+            tooltip: { show: false }, itemStyle: { color }, lineStyle: { width: 2, type, color } });
+          return [{ ...base, type: "line", symbol: many ? "none" : "circle", symbolSize: 6, connectNulls: true, lineStyle: { width: 0, type: s.dashed ? "dashed" : "solid", color } },      // type은 범례 모양에 쓴다
+            part((k) => k < e0, s.dashed ? "dashed" : "solid"), part((k) => k >= e0 || k === j, s.dashed ? "dotted" : "dashed")];
+        }
         if (s.type === "line") {
           return { ...base, type: "line", symbol: many ? "none" : "circle", symbolSize: 6, connectNulls: true,
             lineStyle: { width: 2, type: s.dashed ? "dashed" : "solid", color },
@@ -1002,7 +1073,7 @@
         }
         return { ...base, type: "bar", stack: s.stack, barMaxWidth: 18, barGap: "20%",
           itemStyle: { color, borderRadius: s.stack ? 0 : [3, 3, 0, 0], borderColor: s.stack ? c.surface : undefined, borderWidth: s.stack ? 1 : 0,
-            decal: s.hatch ? { symbol: "rect", dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: Math.PI / 4, color: "rgba(255,255,255,.55)" } : undefined } };
+            decal: s.hatch ? hatch : undefined } };
       }),
       aria: { enabled: true, decal: { show: false } },
     });
@@ -1050,14 +1121,14 @@
 
   /** 배수 밴드 — 시가총액 vs 기준값 × 과거 배수(보이는 기간의 하위10%·중앙·상위10%) */
   function bandCard(g, co, title, baseName, mk, base, dg, note) {
-    const mv = monthlyValuation(co).slice(-state.span * 12);
+    const all = monthlyValuation(co), mv = all.slice(-state.span * 12), fwd = ["np", "op", "rev"].includes(base) ? estMonths(co, all) : [];
     const v = mv.map((r) => r[mk]).filter((x) => x > 0 && x < 500).sort((a, b) => a - b);
     if (v.length < 12) return card(g, { title, data: [], series: [{ key: "x" }], empty: `${baseName}·주가 데이터가 부족해 밴드를 그릴 수 없습니다.` });
     const q = (p) => v[Math.floor((v.length - 1) * p)];
     const lv = [q(0.1), q(0.5), q(0.9)];
-    const d = mv.map((r) => ({ ...r, b0: r[base] > 0 ? r[base] * lv[0] : null, b1: r[base] > 0 ? r[base] * lv[1] : null, b2: r[base] > 0 ? r[base] * lv[2] : null }));
+    const d = [...mv, ...fwd.filter((r) => r[base] != null)].map((r) => ({ ...r, b0: r[base] > 0 ? r[base] * lv[0] : null, b1: r[base] > 0 ? r[base] * lv[1] : null, b2: r[base] > 0 ? r[base] * lv[2] : null }));
     card(g, { title, sub: `시가총액 vs ${baseName} × 과거 배수 (하위10% ${fmt.n(lv[0], dg)} · 중앙 ${fmt.n(lv[1], dg)} · 상위10% ${fmt.n(lv[2], dg)}배)`,
-      data: d, note, series: [
+      data: d, note, estNote: "추정 구간의 밴드 = 예상 " + baseName + " × 같은 배수", series: [
         { name: "시가총액", key: "cap", type: "line", color: css("--text") },
         { name: `${fmt.n(lv[0], dg)}배`, key: "b0", type: "line", dashed: true, color: css("--s1") },
         { name: `${fmt.n(lv[1], dg)}배`, key: "b1", type: "line", dashed: true, color: css("--s3") },
@@ -1124,14 +1195,14 @@
 
   const CARDS = {
     perf: (g, co) => {
-      const d = series(co);
-      card(g, { title: "실적", sub: `${unitName()} · 억원`, data: d, series: [
+      const s0 = series(co), d = Object.assign(withEst(co, s0), { fromNaver: s0.fromNaver });
+      card(g, { title: "실적", sub: `${unitName()} · 억원`, data: d, estNote: "순이익 추정은 지배기업 몫", series: [
         { name: "매출액", key: "revenue" }, { name: "영업이익", key: "op", type: "line", right: true }, { name: "순이익", key: "np", type: "line", right: true }],
         note: d.fromNaver ? "DART 백필 전이라 네이버 요약재무(최근 몇 년)로 표시 중" : "" });
     },
     margin: (g, co) => {
-      const d = series(co).map((r) => ({ ...r, opm: pct(r.op, r.revenue), npm: pct(r.np, r.revenue) }));
-      card(g, { title: "이익률", sub: unitName(), data: d, fmt: fmt.pct, series: [
+      const d = withEst(co, series(co)).map((r) => ({ ...r, opm: pct(r.op, r.revenue), npm: pct(r.np, r.revenue) }));
+      card(g, { title: "이익률", sub: unitName(), data: d, estNote: "순이익 추정은 지배기업 몫", fmt: fmt.pct, series: [
         { name: "영업이익률", key: "opm", type: "line" }, { name: "순이익률", key: "npm", type: "line" }] });
     },
     cost: (g, co) => {
@@ -1166,7 +1237,7 @@
         { name: "ROE", key: "roe", type: "line" }, { name: "ROA", key: "roa", type: "line" }] });
     },
     growth: (g, co) => {
-      const base = series(co, state.unit === "Y" ? "Y" : "TTM", state.span + 1);
+      const base = withEst(co, series(co, state.unit === "Y" ? "Y" : "TTM", state.span + 1), state.unit === "Y" ? "Y" : "TTM");
       const lag = state.unit === "Y" ? 1 : 4;
       const d = base.map((r, i) => {
         const p = base[i - lag];
@@ -1187,8 +1258,8 @@
         { name: "시가총액", key: "cap", type: "line", area: true }] });
     },
     per: (g, co) => {
-      const d = monthlyValuation(co).slice(-state.span * 12);
-      card(g, { title: "PER 추이", sub: "시가총액 / 최근 4분기 지배순이익 (공시 2개월 뒤 반영)", data: d, fmt: fmt.x, series: [
+      const d = multiples(co);
+      card(g, { title: "PER 추이", estNote: NOWCAP, sub: "시가총액 / 최근 4분기 지배순이익 (공시 2개월 뒤 반영)", data: d, fmt: fmt.x, series: [
         { name: "PER", key: "per", type: "line" }], note: "적자 구간은 비워 둡니다." });
     },
     pbr: (g, co) => {
@@ -1289,9 +1360,9 @@
 
     // ---------------- 펀더멘탈
     margins: (g, co) => {
-      const d = series(co).map((r) => ({ ...r, gpm: pct(r.gp ?? (r.cogs != null && r.revenue != null ? r.revenue - r.cogs : null), r.revenue),
+      const d = withEst(co, series(co)).map((r) => ({ ...r, gpm: pct(r.gp ?? (r.cogs != null && r.revenue != null ? r.revenue - r.cogs : null), r.revenue),
         opm: pct(r.op, r.revenue), npm: pct(r.np, r.revenue) }));
-      card(g, { title: "이익률", sub: unitName(), data: d, fmt: fmt.pct, series: [
+      card(g, { title: "이익률", sub: unitName(), data: d, estNote: "순이익 추정은 지배기업 몫", fmt: fmt.pct, series: [
         { name: "매출총이익률", key: "gpm", type: "line" }, { name: "영업이익률", key: "opm", type: "line" }, { name: "순이익률", key: "npm", type: "line" }] });
     },
     ebitda: (g, co) => {
@@ -1301,14 +1372,14 @@
         { name: "EBITDA", key: "ebitda" }, { name: "EBITDA 마진", key: "em", type: "line", right: true, fmt: fmt.pct }], empty: "감가상각비를 현금흐름표에 따로 적은 회사만 계산됩니다(대부분은 주석에만 있다)." });
     },
     growth2: (g, co) => {
-      const base = series(co, state.unit === "Y" ? "Y" : "TTM", state.span + 1);
+      const base = withEst(co, series(co, state.unit === "Y" ? "Y" : "TTM", state.span + 1), state.unit === "Y" ? "Y" : "TTM");
       const lag = state.unit === "Y" ? 1 : 4;
       const d = base.map((r, i) => {
         const p = base[i - lag];
         const gr = (a, b) => (p && a != null && b != null && b > 0 ? (a / b - 1) * 100 : null);
         return { ...r, gNp: gr(r.np, p?.np), gA: gr(r.assets, p?.assets), gE: gr(r.equity, p?.equity) };
       }).slice(lag);
-      card(g, { title: "순이익 증가율", sub: "전년 대비 (전년이 흑자일 때만)", data: d, fmt: fmt.pct, series: [{ name: "순이익 증가율", key: "gNp" }] });
+      card(g, { title: "순이익 증가율", sub: "전년 대비 (전년이 흑자일 때만)", data: d, estNote: "순이익 추정은 지배기업 몫", fmt: fmt.pct, series: [{ name: "순이익 증가율", key: "gNp" }] });
       card(g, { title: "규모 성장", sub: "자산·자본 전년 대비 증가율", data: d, fmt: fmt.pct, series: [
         { name: "자산 증가율", key: "gA", type: "line" }, { name: "자본 증가율", key: "gE", type: "line" }] });
     },
@@ -1353,9 +1424,9 @@
     pocfrBand: (g, co) => bandCard(g, co, "POCFR 밴드", "영업현금흐름", "pocfr", "cfoA", 1, "연간 영업현금흐름 — 다음 해 4월부터 반영"),
     pfcfrBand: (g, co) => bandCard(g, co, "PFCFR 밴드", "잉여현금흐름", "pfcfr", "fcfA", 1, "연간 FCF(영업CF − 유형자산 취득) — 다음 해 4월부터 반영"),
     psr: (g, co) => {
-      const d = monthlyValuation(co).slice(-state.span * 12);
-      card(g, { title: "PSR 추이", sub: "시가총액 / 최근 4분기 매출액", data: d, fmt: fmt.x, series: [{ name: "PSR", key: "psr", type: "line" }] });
-      card(g, { title: "POR 추이", sub: "시가총액 / 최근 4분기 영업이익 (적자 구간은 비움)", data: d, fmt: fmt.x, series: [{ name: "POR", key: "por", type: "line" }] });
+      const d = multiples(co);
+      card(g, { title: "PSR 추이", estNote: NOWCAP, sub: "시가총액 / 최근 4분기 매출액", data: d, fmt: fmt.x, series: [{ name: "PSR", key: "psr", type: "line" }] });
+      card(g, { title: "POR 추이", estNote: NOWCAP, sub: "시가총액 / 최근 4분기 영업이익 (적자 구간은 비움)", data: d, fmt: fmt.x, series: [{ name: "POR", key: "por", type: "line" }] });
     },
     evEbitda: (g, co) => {
       const mv = monthlyValuation(co);
@@ -1941,6 +2012,7 @@
     return `<div class="ctrl">
       ${showUnit ? seg("unit", [["TTM", "4분기누적"], ["Q", "분기"], ["Y", "연도"]], state.unit) : ""}
       ${tab !== "sim" ? seg("span", [[10, "10년"], [5, "5년"], [3, "3년"]], state.span) : ""}
+      ${/^(summary|finance|fundamental|valuation)$/.test(tab) ? seg("est", [["1", "추정 포함"], ["0", "실적만"]], state.est) : ""}
       <span class="sp"></span>
       ${seg("view", [["chart", "차트"], ["table", "표"]], state.view)}
     </div>`;
