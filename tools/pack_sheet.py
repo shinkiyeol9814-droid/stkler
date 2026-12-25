@@ -9,6 +9,7 @@ probe 초,초  : 그만큼 쉰 뒤 첫 응답까지 걸린 시간(읽기만). �
 util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있는데 그 기간 가동률(ut)이 빈 종목 수(읽기만, biz.VER 5 확인용)
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
+size         : 탭별 글자 수(구글시트는 칸 수와 별개로 내용이 너무 커지면 저장을 거부한다) + biz_doc의 보고서별 크기. 읽기만
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
@@ -157,6 +158,37 @@ def do_util(st):
 
 
 
+def do_size(st):
+    from concurrent.futures import ThreadPoolExecutor
+    big = {"biz_doc": 40, "biz": 200, "company": 300, "flow_s": 400, "own": 400, "fin_q": 300}
+
+    def one(w):
+        step, n, rows, per = big.get(w.title, 400 if w.title.endswith("_c") else 8000), 0, 0, []
+        for i in range(1, w.row_count + 1, step):
+            for r in w.get(f"A{i}:{_col(w.col_count)}{min(i + step - 1, w.row_count)}", value_render_option=RAW):
+                n += sum(len(str(v)) for v in r)
+                rows += any(v not in ("", None) for v in r)
+                if w.title == "biz_doc" and i + rows > 1 and len(r) > 3 and ":" in str(r[2]):
+                    at, z = 3, []
+                    for h in str(r[2]).split(","):
+                        k = int(h.split(":")[1])
+                        z.append(sum(len(str(v)) for v in r[at:at + k]))
+                        at += k
+                    per.append(z)
+            time.sleep(PAUSE * 3)
+        return w.title, n, rows, per
+
+    with ThreadPoolExecutor(3) as ex:
+        res = sorted(ex.map(one, st.sh.worksheets()), key=lambda x: -x[1])
+    for t, n, rows, per in res:
+        print(f"  {t:16}{n / 1e6:>8.1f}백만 자 {rows:>8,}줄")
+        for k in range(4):
+            v = [z[k] for z in per if len(z) > k]
+            if v:
+                print(f"      {k + 1}번째 보고서 {len(v):,}건 · {sum(v) / 1e6:.1f}백만 자 · 평균 {sum(v) // len(v):,}")
+    print(f"  합계 {sum(x[1] for x in res) / 1e6:.1f}백만 자")
+
+
 def do_bl(st):
     """단위가 의심되는 수주잔고: 이웃한 보고서끼리 100배 넘게 다르거나, 원문 표(T)의 수주 표를 새 해석으로 읽은 단위가 저장된 것과 다른 종목."""
     from stkler import biz
@@ -241,6 +273,9 @@ def main():
         return
     if mode == "outlier":
         do_outlier(st)
+        return
+    if mode == "size":
+        do_size(st)
         return
     if mode == "bl":
         do_bl(st)
