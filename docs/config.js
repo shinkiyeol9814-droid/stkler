@@ -5,6 +5,8 @@ window.STK_CONFIG = {
   GOOGLE_CLIENT_ID: "564360495264-alfmol6esk5l7jst999mrirrv7em5d63.apps.googleusercontent.com",
   // 데이터 구글시트 ID (docs.google.com/spreadsheets/d/<이 부분>/edit)
   SHEET_ID: "1Tr4rqxK_NXzPxQA257FwqL053rIiRJITvw1kEsc6Pz4",
+  // '사업의 내용' 원문만 따로 둔 구글시트(Stkler_DOC). 배치(stkler/store.py)도 이 줄에서 ID를 읽는다. 볼 사람에게 위 시트와 함께 공유할 것
+  DOC_SHEET_ID: "1MmjXLT_3H7zeJdGFfqSzXi7_oZRFgIZtFdp9ygbjiz0",
   // 실시간 시세 중계(worker/price.js, Cloudflare). 비우면 장중 배치 시세만 쓴다
   PRICE_URL: "https://stkler-price.shinkiyeol9814.workers.dev",
 };

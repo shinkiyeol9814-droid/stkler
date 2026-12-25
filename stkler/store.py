@@ -9,6 +9,7 @@ STORE=local   : ./local_db/<탭>.csv (구글 설정 없이 배치·화면을 시
 import csv
 import json
 import os
+import re
 from pathlib import Path
 
 # 탭 이름 → 헤더. 배치가 처음 돌 때 없는 탭은 이 헤더로 만든다.
@@ -205,7 +206,7 @@ def _retry_client():
                     return super().request(method, endpoint, *a, **k)
                 except gspread.exceptions.APIError as e:
                     code = e.response.status_code
-                    again = code in (408, 429) or (code >= 500 and ":append" not in str(endpoint))
+                    again = code in (408, 429) or ((code == 409 or code >= 500) and ":append" not in str(endpoint))
                     if w is None or not again:
                         raise
                     print(f"  ! 시트 {code} — {w}초 뒤 다시 보냄 ({n + 1}/{len(self.WAITS)})", flush=True)
@@ -220,6 +221,14 @@ def _retry_client():
     return RetryClient
 
 
+AWAY = {"biz_doc"}      # 본 시트가 아니라 Stkler_DOC에 두는 탭 — 구글시트는 내용이 약 2억 자를 넘으면 모든 저장을 거부한다(2026-12-26)
+
+
+def _doc_id():
+    js = (Path(__file__).resolve().parent.parent / "docs" / "config.js").read_text(encoding="utf-8")
+    return re.search(r'DOC_SHEET_ID: "([\w-]+)"', js).group(1)
+
+
 class SheetStore:
     CHUNK = 5000      # 한 번에 보내는 행 수 (요청 크기·분당 쓰기 한도 고려)
     MAX_WRITE = 5_000_000  # 한 번에 보내는 글자 수 상한 — company 전체(2,773줄 JSON, 수십 MB)를 한 요청으로 보내지 않게
@@ -232,6 +241,13 @@ class SheetStore:
         self.gc = gspread.service_account_from_dict(info, http_client=_retry_client())
         self.sh = self.gc.open_by_key(_env("SHEET_ID"))
         self._ws = {w.title: w for w in self.sh.worksheets()}
+        try:                                 # 원문은 다른 시트에 — 못 열어도 그 단계만 실패하게
+            self.doc = self.gc.open_by_key(_doc_id())
+            self._ws.pop("biz_doc", None)
+            self._ws.update({w.title: w for w in self.doc.worksheets() if w.title in AWAY})
+        except Exception as e:
+            self.doc = None
+            print(f"!! 원문 시트(Stkler_DOC)를 못 엶: {type(e).__name__}", flush=True)
         self._hdr_ok = set()
 
     def packed(self, tab):
@@ -241,7 +257,9 @@ class SheetStore:
     def ws(self, tab):
         if tab not in self._ws:
             hdr = PACK_HDR if tab.endswith("_c") else SCHEMA[tab]
-            w = self.sh.add_worksheet(title=tab, rows=2, cols=len(hdr))
+            if tab in AWAY and not self.doc:
+                raise RuntimeError("원문 시트(Stkler_DOC)를 못 엶")      # 본 시트에 만들지 않는다
+            w = (self.doc if tab in AWAY else self.sh).add_worksheet(title=tab, rows=2, cols=len(hdr))
             w.update([hdr], "A1")
             self._ws[tab] = w
             self._hdr_ok.add(tab)

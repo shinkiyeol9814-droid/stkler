@@ -141,7 +141,8 @@
   }
 
   async function sheets(range, quiet = false) {
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${CFG.SHEET_ID}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
+    const doc = range.startsWith("biz_doc!");      // 원문은 다른 시트(Stkler_DOC)에 있다
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${doc ? CFG.DOC_SHEET_ID : CFG.SHEET_ID}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
     const t0 = performance.now();
     const job = quiet ? { done: true, got: 0, est: 1, t0, ms: 1 } : netStart(netKey(range));
     let r;
@@ -152,6 +153,7 @@
       // 동의 화면에서 'Google Sheets' 항목을 체크하지 않으면 토큰에 권한이 없어 403이 난다 — 시트 공유와는 별개
       const body = await r.text().catch(() => "");
       if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(body)) { state.needConsent = true; throw new AuthError(SCOPE_MSG); }
+      if (doc) throw new Error("원문 시트(Stkler_DOC)를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.");
       throw new AuthError("이 계정은 아직 접근 권한이 없습니다.", true);
     }
     if (!r.ok) throw Object.assign(new Error(`시트 읽기 실패 (${r.status})`), { status: r.status });

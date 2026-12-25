@@ -10,6 +10,7 @@ util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있�
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
 size         : 탭별 글자 수(구글시트는 칸 수와 별개로 내용이 너무 커지면 저장을 거부한다) + biz_doc의 보고서별 크기. 읽기만
+movedoc      : 본 시트의 biz_doc 탭을 Stkler_DOC로 복사 → 다시 읽어 줄마다 대조 → 모두 같을 때만 본 시트의 탭을 지운다
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
@@ -158,6 +159,43 @@ def do_util(st):
 
 
 
+def do_movedoc(st):
+    from concurrent.futures import ThreadPoolExecutor
+    from stkler.store import _doc_id
+    old = next((w for w in st.sh.worksheets() if w.title == "biz_doc"), None)
+    if old is None:
+        sys.exit("본 시트에 biz_doc 탭이 없음 — 이미 옮김")
+    hdr = SCHEMA["biz_doc"]
+
+    def rng(w, i):
+        r = [[str(v) for v in x] + [""] * (len(hdr) - len(x)) for x in w.get(f"A{i}:{_col(len(hdr))}{min(i + 39, w.row_count)}", value_render_option=RAW)]
+        time.sleep(PAUSE * 3)
+        return r
+
+    def load(w):
+        with ThreadPoolExecutor(3) as ex:
+            return [r for part in ex.map(lambda i: rng(w, i), range(1, w.row_count + 1, 40)) for r in part if any(r)]
+
+    rows = load(old)
+    if rows[0] != hdr:
+        sys.exit(f"머리 줄이 다름 {rows[0]}")
+    data = [[r[0].zfill(6), *r[1:]] for r in rows[1:]]
+    if len({r[0] for r in data}) != len(data):
+        sys.exit("같은 종목이 두 줄 — 중단")
+    print(f"읽음 {len(data):,}줄 · {sum(len(v) for r in data for v in r):,}자", flush=True)
+    new = st.ws("biz_doc")
+    if new.spreadsheet_id != _doc_id():
+        sys.exit("새 탭이 Stkler_DOC에 있지 않음 — 중단")
+    if len(new.col_values(1)) > 1:
+        sys.exit("Stkler_DOC의 biz_doc에 이미 내용이 있음 — 중단")
+    st._write(new, hdr, data, 40)
+    got = load(new)
+    if got != [hdr, *data]:
+        sys.exit(f"대조 실패(옛 {len(data)}줄 · 새 {len(got) - 1}줄) — 옛 탭은 그대로 둠")
+    st.sh.del_worksheet(old)
+    print(f"대조 일치 {len(got) - 1:,}줄 — 본 시트의 biz_doc 탭 삭제", flush=True)
+
+
 def do_size(st):
     from concurrent.futures import ThreadPoolExecutor
     big = {"biz_doc": 40, "biz": 200, "company": 300, "flow_s": 400, "own": 400, "fin_q": 300}
@@ -179,7 +217,7 @@ def do_size(st):
         return w.title, n, rows, per
 
     with ThreadPoolExecutor(3) as ex:
-        res = sorted(ex.map(one, st.sh.worksheets()), key=lambda x: -x[1])
+        res = sorted(ex.map(one, [*st.sh.worksheets(), *([st._ws["biz_doc"]] if "biz_doc" in st._ws else [])]), key=lambda x: -x[1])
     for t, n, rows, per in res:
         print(f"  {t:16}{n / 1e6:>8.1f}백만 자 {rows:>8,}줄")
         for k in range(4):
@@ -273,6 +311,9 @@ def main():
         return
     if mode == "outlier":
         do_outlier(st)
+        return
+    if mode == "movedoc":
+        do_movedoc(st)
         return
     if mode == "size":
         do_size(st)
