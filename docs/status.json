@@ -1,5 +1,5 @@
 {
- "last_run": "2026-12-26 06:44 KST",
+ "last_run": "2026-12-26 07:37 KST",
  "last_full": {
   "start": "2026-12-26 01:30 KST",
   "end": "2026-12-26 05:29 KST",
@@ -28,9 +28,7 @@
   ]
  },
  "summary": [
-  "!! industry 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "DART: 호출 0회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing."
+  "industry: 418줄 · 업종 95개",
+  "DART: 호출 0회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분"
  ]
 }
