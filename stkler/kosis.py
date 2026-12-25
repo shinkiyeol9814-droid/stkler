@@ -8,6 +8,7 @@ ECOS에는 생산·출하·재고가 두 자리 업종까지만 있어(반도체
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -41,10 +42,9 @@ def _get(a, b):
 
 
 def fetch(y0, y1):
-    out = []
-    for y in range(y0, y1 + 1, SPAN):
-        out += _get(f"{y}01", f"{min(y + SPAN - 1, y1)}12")
-    return out
+    with ThreadPoolExecutor(3) as ex:
+        parts = list(ex.map(lambda y: _get(f"{y}01", f"{min(y + SPAN - 1, y1)}12"), range(y0, y1 + 1, SPAN)))
+    return [r for p in parts for r in p]
 
 
 def points(raw):
