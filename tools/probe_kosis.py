@@ -5,6 +5,7 @@ codes 칸이 '찾기:낱말|낱말'이면 통합검색, '표:통계표ID,통계�
 import json
 import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -16,11 +17,14 @@ OUT = Path("probe_biz")
 
 def get(path, **q):
     q = {"apiKey": os.environ.get("KOSIS_API_KEY", "").strip().lstrip("\ufeff"), "format": "json", "jsonVD": "Y", **q}
-    try:
-        r = requests.get(f"{BASE}/{path}", params=q, timeout=60)
-        return r.json()
-    except (requests.RequestException, ValueError) as e:      # 예외 글에는 키가 든 주소가 있다
-        return {"err": type(e).__name__}
+    err = ""
+    for n in range(6):                      # 깃허브에서 KOSIS로 가는 연결이 가끔 안 된다
+        try:
+            return requests.get(f"{BASE}/{path}", params=q, timeout=(8, 60)).json()
+        except (requests.RequestException, ValueError) as e:      # 예외 글에는 키가 든 주소가 있다
+            err += type(e).__name__ + " "
+            time.sleep(2)
+    return {"err": err}
 
 
 def main():
