@@ -14,6 +14,8 @@
     set: (k, v) => { localStorage.setItem("stk:" + k, JSON.stringify(v)); if (Object.hasOwn(SYNC, k)) pushSoon(); },
   };
 
+  const KEEP_LOGIN = 30 * 86400000;      // 마지막으로 토큰을 받은 뒤 이만큼은 로그인 상태로 둔다
+
   const TABS = [
     ["summary", "요약"], ["business", "사업정보"], ["finance", "재무정보"], ["fundamental", "펀더멘탈"],
     ["valuation", "밸류에이션"], ["return", "주주환원"], ["stock", "주식정보"], ["consensus", "컨센서스"],
@@ -42,8 +44,11 @@
     charts: [],
   };
   try {
-    const t = JSON.parse(sessionStorage.getItem("stk:token") || "null");
-    if (t && t.exp > Date.now() + 60000) state.token = t;
+    const old = sessionStorage.getItem("stk:token");                 // 예전 저장 자리 — 옮겨 온다
+    if (old) { localStorage.setItem("stk:token", JSON.stringify({ ...JSON.parse(old), at: Date.now() })); sessionStorage.removeItem("stk:token"); }
+    const t = JSON.parse(localStorage.getItem("stk:token") || "null");
+    if (t?.access_token && Date.now() - t.at < KEEP_LOGIN) state.token = t;      // 시간이 지난 토큰이어도 로그인 상태로 연다 — 다음 클릭 때 이어 받는다(renew)
+    else localStorage.removeItem("stk:token");
   } catch { /* 무시 */ }
 
   // ------------------------------------------------------------------ 데이터 (구글시트 직접 읽기)
@@ -140,15 +145,20 @@
     } finally { netEnd(job, ok); }
   }
 
-  async function sheets(range, quiet = false) {
+  async function sheets(range, quiet = false, again = false) {
     const doc = range.startsWith("biz_doc!");      // 원문은 다른 시트(Stkler_DOC)에 있다
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${doc ? CFG.DOC_SHEET_ID : CFG.SHEET_ID}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
+    await needToken();
     const t0 = performance.now();
     const job = quiet ? { done: true, got: 0, est: 1, t0, ms: 1 } : netStart(netKey(range));
     let r;
     try { r = await fetch(url, { headers: { Authorization: `Bearer ${state.token.access_token}` } }); } catch (e) { netEnd(job); throw e; }
     if (!r.ok) netEnd(job);
-    if (r.status === 401) throw new AuthError("로그인이 만료되었습니다. 다시 로그인해 주세요.");
+    if (r.status === 401) {
+      if (again || !state.token) throw new AuthError("로그인이 만료되었습니다. 다시 로그인해 주세요.");
+      state.token.exp = 0;                         // 토큰을 이어 받을 때까지 기다렸다 한 번 더
+      return sheets(range, quiet, true);
+    }
     if (r.status === 403 || r.status === 404) {
       // 동의 화면에서 'Google Sheets' 항목을 체크하지 않으면 토큰에 권한이 없어 403이 난다 — 시트 공유와는 별개
       const body = await r.text().catch(() => "");
@@ -322,7 +332,7 @@
   async function pollLive() {
     const local = CFG.API_URL === "local";
     if (!CFG.PRICE_URL || liveBusy || Date.now() < liveWait || document.visibilityState !== "visible" || !marketOpen()
-      || Date.now() - lastUse > 30 * 60000 || !state.universe.length || (!local && (!state.token || liveOff === state.token))) return;
+      || Date.now() - lastUse > 30 * 60000 || !state.universe.length || (!local && (!tokenOk() || liveOff === state.token))) return;
     const codes = liveCodes(), token = state.token;
     if (!codes.length) return;
     liveBusy = true;
@@ -367,7 +377,7 @@
     return out;
   }
   async function syncPrefs() {
-    if (!CFG.PRICE_URL || CFG.API_URL === "local" || !state.token) return;
+    if (!CFG.PRICE_URL || CFG.API_URL === "local" || !tokenOk()) return;
     if (syncBusy) { syncAgain = true; return; }
     syncBusy = true;
     const token = state.token, headers = { Authorization: `Bearer ${token.access_token}` };
@@ -438,6 +448,7 @@
       return JSON.parse(await readCounted(r, `${tab}!local`, job));      // 로컬에서도 진행률이 보이게
     }
     if (action === "me") {
+      await needToken();
       const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: `Bearer ${state.token.access_token}` } });
       return r.ok ? r.json() : {};
     }
@@ -483,17 +494,85 @@
   }
 
   // ------------------------------------------------------------------ 로그인 (Google Identity Services 토큰)
-  let tokenClient = null;
+  // 구글 토큰은 1시간짜리이고 서버 없이는 자동으로 늘릴 수 없다. 대신 로그인 상태를 localStorage에 두고, 끝나기 10분 전부터 사용자가
+  // 화면을 누를 때 구글 창을 잠깐 띄워(계정·동의를 다시 묻지 않는다) 새 토큰을 받는다. 창은 누를 때만 띄울 수 있다(팝업 차단).
+  // 토큰이 끝난 채면 화면은 사본으로 그대로 두고, 읽기는 새 토큰이 올 때까지 기다린다(needToken).
+  let tokenClient = null, renewing = 0, renewPrompt = "none", renewNext = 0, waiter = null;
+  const tokenOk = () => !!state.token && state.token.exp > Date.now();
+  const saveToken = () => { try { localStorage.setItem("stk:token", JSON.stringify(state.token)); } catch { /* 저장 공간 부족은 무시 */ } };
+  function reloginBar(on) {
+    let el = $("#relogin");
+    if (!on) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "relogin";
+      el.innerHTML = `<span>구글 로그인 시간(1시간)이 지났습니다. 화면을 누르면 이어집니다.</span><button type="button">이어서 보기</button>`;
+      document.body.appendChild(el);
+    }
+    el.hidden = false;
+  }
+  /** 쓸 수 있는 토큰이 있을 때까지 기다린다 */
+  function needToken() {
+    if (tokenOk()) return Promise.resolve();
+    if (!state.token) return Promise.reject(new AuthError("로그인이 만료되었습니다. 다시 로그인해 주세요."));
+    reloginBar(true);
+    if (!waiter) { waiter = {}; waiter.p = new Promise((ok, no) => { waiter.ok = ok; waiter.no = no; }); }
+    return waiter.p;
+  }
+  function tokenArrived() {
+    reloginBar(false);
+    const w = waiter;
+    waiter = null;
+    w?.ok();
+    syncPrefs();
+  }
+  function renewFailed() {
+    renewing = 0;
+    renewPrompt = "";                              // 말없이는 안 됐다 — 다음엔 구글이 필요한 화면을 띄우게 둔다
+    renewNext = Date.now() + 60000;
+  }
+  async function renewed(resp) {
+    if (resp.error || !google.accounts.oauth2.hasGrantedAllScopes(resp, SHEETS_SCOPE)) return renewFailed();
+    const mine = state.token;
+    if (!mine) { renewing = 0; return; }             // 기다리는 사이 로그아웃했다
+    const u = mine.email ? await fetch("https://www.googleapis.com/oauth2/v3/userinfo", { headers: { Authorization: `Bearer ${resp.access_token}` } }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+    renewing = 0;
+    if (state.token !== mine) return;
+    if (u?.email && u.email !== mine.email) return logout("다른 계정으로 로그인됐습니다. 쓰시던 계정으로 다시 로그인해 주세요.");
+    Object.assign(mine, { access_token: resp.access_token, exp: Date.now() + (resp.expires_in - 60) * 1000, at: Date.now() });      // 같은 객체를 고친다 — 토큰이 바뀌면 받던 것을 버리는 코드가 있다
+    renewPrompt = "none";
+    renewNext = 0;
+    saveToken();
+    tokenArrived();
+  }
+  document.addEventListener("click", (e) => {
+    if (CFG.API_URL === "local" || !state.token || state.token.exp > Date.now() + 600000 || e.target.closest?.("#logout")) return;
+    if (Date.now() - renewing < 60000 || (tokenOk() && Date.now() < renewNext)) return;
+    const tc = ensureTokenClient();
+    if (!tc) return;
+    renewing = Date.now();
+    tc.requestAccessToken({ prompt: renewPrompt, login_hint: state.token.email || "" });
+  }, true);
+  window.addEventListener("storage", (e) => {        // 다른 탭에서 토큰을 이어 받았거나 로그아웃했다
+    if (e.key !== "stk:token" || !state.token) return;
+    let t = null;
+    try { t = JSON.parse(e.newValue || "null"); } catch { return; }
+    if (!t) return logout("다른 탭에서 로그아웃했습니다.");
+    if (t.email && state.token.email && t.email !== state.token.email) return location.reload();
+    if (t.exp > state.token.exp) { Object.assign(state.token, t); if (tokenOk()) tokenArrived(); }
+  });
   function ensureTokenClient() {
     if (tokenClient || !window.google?.accounts?.oauth2) return tokenClient;
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: CFG.GOOGLE_CLIENT_ID, scope: SCOPE,
+      error_callback: () => { if (renewing) renewFailed(); },          // 창이 막혔거나 사용자가 닫았다
       callback: (resp) => {
+        if (renewing) return renewed(resp);
         if (resp.error) return showLogin("로그인이 취소되었거나 실패했습니다.");
         if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SHEETS_SCOPE)) { state.needConsent = true; return showLogin(SCOPE_MSG); }
         state.needConsent = false;
-        state.token = { access_token: resp.access_token, exp: Date.now() + (resp.expires_in - 60) * 1000 };
-        sessionStorage.setItem("stk:token", JSON.stringify(state.token));
+        state.token = { access_token: resp.access_token, exp: Date.now() + (resp.expires_in - 60) * 1000, at: Date.now() };
+        saveToken();
         start().catch(fail);
       },
     });
@@ -523,13 +602,20 @@
   }
 
   function fail(e) {
+    if (!state.token && !$("#login").hidden) return;      // 이미 로그아웃한 뒤 끝난 읽기
     if (e instanceof AuthError) return logout(e.message, e.noAccess);
     showLogin(e.message);
   }
 
   function logout(msg, noAccess = false) {
     // 토큰은 버리기만 한다. revoke하면 구글에 준 동의 자체가 취소돼 다음 로그인 때 동의 화면을 처음부터 다시 거친다.
-    sessionStorage.removeItem("stk:token");
+    localStorage.removeItem("stk:token");
+    renewing = 0;
+    renewPrompt = "none";
+    reloginBar(false);
+    waiter?.p.catch(() => {});
+    waiter?.no(new Error("로그아웃했습니다."));
+    waiter = null;
     if (!msg || noAccess) dropCopies();
     if (!msg || noAccess) localStorage.removeItem("stk:universe");   // 직접 로그아웃했거나 권한이 없으면 지운다
     state.token = null;
@@ -558,6 +644,7 @@
     else $("#view").innerHTML = `<div class="loading">종목 목록을 불러오는 중…</div>`;
     const me = api("me").then((u) => {
       state.user = u;
+      if (u?.email && state.token && state.token.email !== u.email) { state.token.email = u.email; saveToken(); }      // 이어 받을 때 계정을 다시 고르지 않게
       $("#who").textContent = u?.email ? `${u.name || ""} (${u.email})` : "";
     }).catch(() => {});
     let at = "";
@@ -1178,6 +1265,7 @@
     if (!b || Date.now() - b.at > 600000) b = { at: Date.now(), d: [], from: todayKst(), end: false };
     const want = ymdOf(Date.now() - years * 365.25 * 86400000);
     while (!b.end && b.from > want) {
+      if (CFG.API_URL !== "local") await needToken();
       const local = CFG.API_URL === "local", token = state.token;
       if (!local && (!CFG.PRICE_URL || !token)) throw new Error("일봉을 받을 수 없습니다.");
       const r = await fetch(local ? `local/daily_${code}.json` : `${CFG.PRICE_URL}/daily?code=${code}&to=${b.from}&n=6`,
@@ -2294,6 +2382,40 @@
     return false;
   }
 
+  /** 지수 카드 — 위는 지수 선, 아래는 전년 같은 달 대비 막대(늘면 빨강, 줄면 파랑). data [{label, v, y}] */
+  function idxCard(g, o) {
+    const pc = (v) => (v == null ? "-" : `${v > 0 ? "+" : ""}${fmt.n(v, 1)}%`), n1 = (v) => fmt.n(v, 1);
+    const d = o.data.filter((r) => r.v != null), last = d[d.length - 1];
+    const head = last && `<div class="idx-now"><b>${n1(last.v)}</b><span class="${last.y > 0 ? "up" : last.y < 0 ? "down" : ""}">전년 같은 달 대비 ${pc(last.y)}</span><span class="muted">${esc(last.label)}</span></div>`;
+    if (state.view === "table" || !last) return card(g, { title: o.title, sub: o.sub, data: d, fmt: n1, series: [{ name: o.name, key: "v" }, { name: "전년 같은 달 대비", key: "y", fmt: fmt.pct }] });
+    const el = document.createElement("div"), box = document.createElement("div"), c = C();
+    el.className = "card";
+    el.innerHTML = `<h3>${esc(o.title)}</h3><div class="sub">${esc(o.sub)}</div>${head}<div class="body"></div>`;
+    box.className = "chart";
+    $(".body", el).appendChild(box);
+    g.appendChild(el);
+    el._tsv = () => [["기간", o.name, "전년 같은 달 대비(%)"].join("\t"), ...d.map((r) => [r.label, r.v, r.y == null ? "" : Math.round(r.y * 100) / 100].join("\t"))].join("\n");
+    addCopy(el);
+    const chart = EC.init(box, null, { renderer: "svg" }), cats = d.map((r) => r.label), up = css("--up"), down = css("--down");
+    const ax = { type: "category", data: cats, axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: c.line } } };
+    const top = Math.max(1, ...d.map((r) => Math.abs(r.y ?? 0)));
+    chart.setOption({
+      animation: false, textStyle: { fontFamily: "Pretendard Variable, Pretendard, sans-serif" },
+      grid: [{ left: 50, right: 12, top: 10, height: "56%" }, { left: 50, right: 12, top: "70%", bottom: 24 }],
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      tooltip: { trigger: "axis", backgroundColor: c.surface2, borderColor: c.line, textStyle: { fontSize: 12, color: c.text }, axisPointer: { type: "line", lineStyle: { color: c.muted } },
+        formatter: (p) => { const r = d[p[0].dataIndex]; return `${esc(r.label)}<br>${esc(o.name)} <b>${n1(r.v)}</b><br>전년 같은 달 대비 <b>${pc(r.y)}</b>`; } },
+      xAxis: [{ ...ax, axisLabel: { show: false } }, { ...ax, gridIndex: 1, axisLabel: { color: c.muted, fontSize: 11, interval: axisStep(cats, box.clientWidth - 70) } }],
+      yAxis: [{ type: "value", scale: true, splitNumber: 4, splitLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11 } },
+        { type: "value", gridIndex: 1, min: top > 0 ? -niceUp(top) : -1, max: niceUp(top), interval: niceUp(top), splitLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11, formatter: (v) => `${v > 0 ? "+" : ""}${v}%` } }],
+      series: [{ name: o.name, type: "line", data: d.map((r) => r.v), symbol: "none", lineStyle: { width: 2, color: c.s[0] }, itemStyle: { color: c.s[0] } },
+        { name: "전년 같은 달 대비", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 10, data: d.map((r) => (r.y == null ? null : { value: r.y, itemStyle: { color: r.y >= 0 ? up : down } })) }],
+      aria: { enabled: true, decal: { show: false } },
+    });
+    state.charts.push(chart);
+    return el;
+  }
+
   // ---- 업황 — 업종별 생산·출하·재고·가동률 지수(industry_idx 탭, stkler/ecos.py). 종목과는 기업개요의 업종코드 앞자리로 잇는다
   async function industryView(view, co) {
     const box = document.createElement("div");
@@ -2314,14 +2436,15 @@
     }
     const ksic = String(co.info?.induty_code || ""), own = [ksic.slice(0, 3), ksic.slice(0, 2)].filter((x) => x.length > 1).map((x) => `K${x}`).find((k) => D[k]);
     const keys = Object.keys(D).filter((k) => k !== "KC").sort();
-    let cur = LS.get(`ind:${co.code}`, null);
-    if (!D[cur]) cur = own || "KC";
+    let sel = [LS.get(`ind:${co.code}`, null)].flat().filter((k) => D[k]);            // 예전엔 업종 하나(글자)로 저장했다
+    if (!sel.length) sel = [own || "KC"];
     const bar = document.createElement("div"), body = document.createElement("div");
     bar.className = "pickbar";
     box.append(bar, body);
     let mine = [];
     const draw = () => {
-      bar.innerHTML = `<label>업종 <select>${["KC", ...keys].map((k) => `<option value="${k}" ${k === cur ? "selected" : ""}>${k.length > 3 ? "\u00a0\u00a0└ " : ""}${esc(names[k])}${k === own ? " (이 회사 업종)" : ""}</option>`).join("")}</select></label>
+      bar.innerHTML = `${sel.map((k) => `<button class="on" data-x="${k}" title="${sel.length > 1 ? "눌러서 빼기" : ""}">${esc(names[k])}${k === own ? " (이 회사 업종)" : ""}${sel.length > 1 ? " ×" : ""}</button>`).join("")}
+        ${sel.length < 5 ? `<label><select><option value="">+ 업종 더하기</option>${["KC", ...keys].filter((k) => !sel.includes(k)).map((k) => `<option value="${k}">${k.length > 3 ? "\u00a0\u00a0└ " : ""}${esc(names[k])}</option>`).join("")}</select></label>` : ""}
         <span class="muted small">${own ? "" : "제조업이 아니어서 이어지는 업종 지표가 없습니다. 관련 업종을 직접 골라 보세요. "}고른 업종은 이 브라우저에 기억됩니다.</span>`;
       mine.forEach((c) => c.dispose());
       const keep = state.charts.filter((c) => !mine.includes(c));
@@ -2332,7 +2455,7 @@
       state.charts = [...keep, ...mine];
     };
     const cards = () => {
-      const g = section(body, null), big = cur === "KC" ? "KC" : cur.slice(0, 3), idx = (v) => fmt.n(v, 1);
+      const g = section(body, null), idx = (v) => fmt.n(v, 1);
       const capAt = Object.fromEntries(monthlyValuation(co).map((m) => [m.ym, m.cap]));
       const line = (k, kind, base) => {                          // kind 계절조정(수준), base 원지수(전년 같은 달과 견줄 때)
         const v = D[k]?.[kind], b = D[k]?.[base] || v;
@@ -2340,21 +2463,25 @@
         const d = Object.keys(v).sort().map((ym) => { const p = b[`${+ym.slice(0, 4) - 1}${ym.slice(4)}`]; return { ym, label: `${ym.slice(2, 4)}.${ym.slice(4)}`, v: v[ym], y: b[ym] != null && p > 0 ? (b[ym] / p - 1) * 100 : null }; });
         return { k, d: d.slice(-state.span * 12) };
       };
-      const L = [["출하지수", big, "ship", "ship0"], ["생산지수", big, "prod", "prod0"], ["재고지수", big, "inv", "inv0"], ["가동률지수", cur, "util", "util0"], ["생산능력지수", cur, "cap", "cap"]]
-        .map(([t, k, a, b]) => ({ t, sa: a !== "cap", ...line(k, a, b) })).filter((x) => x.d?.length);
+      // 출하·생산·재고가 세부 업종(반도체)으로 없으면 그 업종이 든 큰 업종(전자부품·컴퓨터·통신장비)의 값을 쓴다 — 카드 제목에 실제 업종을 적는다
+      const up = (k, kind) => (D[k]?.[kind] || k === "KC" ? k : k.slice(0, 3)), L = [];
+      for (const s of sel) for (const [t, a, b] of [["출하지수", "ship", "ship0"], ["재고지수", "inv", "inv0"], ["생산지수", "prod", "prod0"], ["가동률지수", "util", "util0"], ["생산능력지수", "cap", "cap"]]) {
+        const k = up(s, a), x = line(k, D[k]?.[a] ? a : b, b);
+        if (x?.d.length && !L.some((y) => y.k === k && y.t === t)) L.push({ t, sa: a !== "cap" && !!D[k][a], up: k !== s, ...x });
+      }
       const pc = (v) => (v == null ? "-" : `${v > 0 ? "+" : ""}${fmt.n(v, 1)}%`), cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
       const tb = document.createElement("div");
       tb.className = "card wide";
       tb.innerHTML = `<h3>업종 지표 요약</h3><div class="sub">2020년 = 100 · 국가데이터처 광업제조업동향조사(한국은행 ECOS) · 국내 업종 전체의 통계로, 이 회사의 실적이 아니다</div>
         <div class="tbl-wrap"><table class="data"><thead><tr><th>지표</th><th>업종</th><th>최근 달</th><th>지수</th><th>전월 대비</th><th>전년 같은 달 대비</th></tr></thead><tbody>${L.map((x) => {
           const n = x.d[x.d.length - 1], p = x.d[x.d.length - 2], m = p?.v > 0 ? (n.v / p.v - 1) * 100 : null;
-          return `<tr><td>${x.t}</td><td class="l">${esc(names[x.k])}</td><td>${n.label}</td><td>${idx(n.v)}</td><td class="${cls(m)}">${pc(m)}</td><td class="${cls(n.y)}">${pc(n.y)}</td></tr>`;
+          return `<tr><td>${x.t}</td><td class="l">${esc(names[x.k])}${x.up ? ' <span class="muted">(큰 업종)</span>' : ""}</td><td>${n.label}</td><td>${idx(n.v)}</td><td class="${cls(m)}">${pc(m)}</td><td class="${cls(n.y)}">${pc(n.y)}</td></tr>`;
         }).join("")}</tbody></table></div>`;
       g.appendChild(tb);
       addCopy(tb);
-      for (const x of L) card(g, { title: x.t, sub: `${names[x.k]} · 월 · 2020년 = 100${x.sa ? " · 지수는 계절조정, 증감률은 원지수" : ""}`, data: x.d, fmt: idx, series: [
-        { name: x.t, key: "v", type: "line" }, { name: "전년 같은 달 대비", key: "y", right: true, fmt: fmt.pct, color: css("--s3") }] });
-      const by = (t) => Object.fromEntries((L.find((x) => x.t === t)?.d || []).map((r) => [r.ym, r]));
+      for (const x of L) idxCard(g, { title: `${names[x.k]} ${x.t}`, sub: `월 · 2020년 = 100${x.sa ? " · 지수는 계절조정, 증감률은 원지수" : ""}${x.up ? " · 세부 업종 값이 없어 큰 업종으로 보여 준다" : ""}`, name: x.t, data: x.d });
+      const big = L.find((x) => x.t === "출하지수")?.k;
+      const by = (t) => Object.fromEntries((L.find((x) => x.t === t && x.k === big)?.d || []).map((r) => [r.ym, r]));
       const sh = by("출하지수"), iv = by("재고지수"), yms = Object.keys(sh).sort();
       if (yms.length) {
         card(g, { title: "출하 · 재고 증가율", sub: `${names[big]} · 전년 같은 달 대비 · 원지수`, data: yms.map((ym) => ({ label: sh[ym].label, a: sh[ym].y, b: iv[ym]?.y ?? null })), fmt: fmt.pct, series: [
@@ -2363,7 +2490,9 @@
           { name: "출하지수", key: "a", type: "line" }, { name: "시가총액", key: "c", type: "line", right: true, fmt: fmt.eok, color: css("--text") }] });
       }
     };
-    bar.onchange = (e) => { cur = e.target.value; LS.set(`ind:${co.code}`, cur); draw(); };
+    const pick = (v) => { sel = v; LS.set(`ind:${co.code}`, sel); draw(); };
+    bar.onchange = (e) => { if (e.target.value) pick([...sel, e.target.value]); };
+    bar.onclick = (e) => { const k = e.target.closest("button")?.dataset.x; if (k && sel.length > 1) pick(sel.filter((x) => x !== k)); };
     draw();
   }
 

@@ -364,6 +364,8 @@ a.co { color: var(--accent); font-weight: 600; margin-right: 4px; }
 .pickbar:not(.card .pickbar) { margin: 0; padding: 0 24px 12px; }
 .pickbar button { border: 1px solid var(--line); background: var(--surface); color: var(--text2); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
 .pickbar button.on { background: var(--surface2); color: var(--text); font-weight: 600; border-color: var(--muted); }
+.idx-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 2px 0 6px; font-size: 13px; }
+.idx-now b { font-size: 20px; }
 .pickbar label { max-width: 100%; }
 .pickbar select { max-width: min(420px, calc(100vw - 80px)); background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
 .docv h3 a { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--accent); }
@@ -429,6 +431,9 @@ button.link:hover { color: var(--up); }
 td .tag, .data .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 
 /* 진행률 — 위쪽 얇은 막대 + '불러오는 중' 자리마다 막대와 퍼센트 (v1.21) */
+#relogin { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface2); color: var(--text); font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
+#relogin[hidden] { display: none; }
+#relogin button { flex: none; border: 0; border-radius: 8px; padding: 6px 12px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
 #netbar { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; pointer-events: none; opacity: 0; transition: opacity .25s; }
 #netbar.on { opacity: 1; }
 #netbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease-out; }
