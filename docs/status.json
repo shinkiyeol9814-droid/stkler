@@ -1,5 +1,5 @@
 {
- "last_run": "2026-12-26 05:29 KST",
+ "last_run": "2026-12-26 06:44 KST",
  "last_full": {
   "start": "2026-12-26 01:30 KST",
   "end": "2026-12-26 05:29 KST",
@@ -28,17 +28,9 @@
   ]
  },
  "summary": [
-  "!! market 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! industry 실패: APIError: [400]: This document is too large to continue editing.",
   "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! export 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "industry: ECOS_API_KEY 없음 — 건너뜀",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! build 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! outlier 실패: APIError: [400]: This document is too large to continue editing.",
-  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
-  "DART: 호출 12079회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분",
+  "DART: 호출 0회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분",
   "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing."
  ]
 }
