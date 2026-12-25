@@ -186,14 +186,31 @@ def do_movedoc(st):
     new = st.ws("biz_doc")
     if new.spreadsheet_id != _doc_id():
         sys.exit("새 탭이 Stkler_DOC에 있지 않음 — 중단")
-    if len(new.col_values(1)) > 1:
-        sys.exit("Stkler_DOC의 biz_doc에 이미 내용이 있음 — 중단")
-    st._write(new, hdr, data, 40)
     got = load(new)
+    if got == [hdr]:
+        st._write(new, hdr, data, 40)
+        got = load(new)
     if got != [hdr, *data]:
         sys.exit(f"대조 실패(옛 {len(data)}줄 · 새 {len(got) - 1}줄) — 옛 탭은 그대로 둠")
-    st.sh.del_worksheet(old)
-    print(f"대조 일치 {len(got) - 1:,}줄 — 본 시트의 biz_doc 탭 삭제", flush=True)
+    print(f"대조 일치 {len(got) - 1:,}줄", flush=True)
+    # 꽉 찬 시트는 탭 삭제도 거부한다(2026-12-26) → 되는 것부터: 값 비우기(조금씩) → 줄 지우기 → 탭 지우기
+    n = old.row_count
+    ways = [("값 비우기 1줄", lambda: old.batch_clear([f"D{n}:K{n}"])), ("값 비우기 전체", lambda: old.batch_clear([f"A2:K{n}"])),
+            ("줄 지우기", lambda: old.delete_rows(max(2, n - 100), n)), ("탭 지우기", lambda: st.sh.del_worksheet(old))]
+    done = False
+    for k in range(3):
+        for nm, f in ways:
+            try:
+                f()
+                print(f"  {nm}: 됨", flush=True)
+                done = nm == "탭 지우기"
+            except Exception as e:
+                print(f"  {nm}: {type(e).__name__} {str(e)[:120]}", flush=True)
+        if done:
+            print("본 시트의 biz_doc 탭 삭제", flush=True)
+            return
+        time.sleep(15)
+    sys.exit("본 시트에서 지우지 못함")
 
 
 def do_size(st):
