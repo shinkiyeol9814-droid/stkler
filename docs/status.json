@@ -1,18 +1,44 @@
 {
- "last_run": "2026-12-25 08:48 KST",
+ "last_run": "2026-12-26 05:29 KST",
  "last_full": {
-  "start": "2026-12-25 01:30 KST",
-  "end": "2026-12-25 02:15 KST",
-  "run": 67,
+  "start": "2026-12-26 01:30 KST",
+  "end": "2026-12-26 05:29 KST",
+  "run": 71,
   "done": true,
-  "failed": []
+  "failed": [
+   "biz 실패: APIError: [409]: The operation was aborted.",
+   "dart_own 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "research 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "news 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "sector 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "market 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "export 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "build 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "outlier 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+   "meta 저장 실패: APIError: [400]: This document is too large to continue editing."
+  ]
  },
  "summary": [
-  "[0:00 · DART 0회] biz_doc: 받을 종목 6사",
-  "biz_doc: 6사 (DART 누적 30회)",
-  "[0:02 · DART 30회] dart_own: 새 공시 5사 · 할 일 29개 · 상한 DART 15,000회",
-  "[0:04 · DART 115회] dart_own: 29/29 · 연도 +18 · 이력 6사",
-  "dart_own: 연도 +18행 · 이력 6사 (DART 누적 115회)",
-  "DART: 호출 115회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분"
+  "!! market 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! export 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+  "industry: ECOS_API_KEY 없음 — 건너뜀",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! build 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! outlier 실패: APIError: [400]: This document is too large to continue editing.",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing.",
+  "DART: 호출 12079회 · 못 받은 요청 0건 · 끊겨서 쉰 시간 0분",
+  "!! meta 저장 실패: APIError: [400]: This document is too large to continue editing."
  ]
 }
