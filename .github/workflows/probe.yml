@@ -17,7 +17,7 @@ on:
         description: "최근 13건까지 읽고 원문도 아티팩트로 남기기(1)"
         default: ""
       mode:
-        description: "biz(사업정보) | own(주주·자사주·공급계약) | own-raw(응답 원본 키도) | fq(분기 전체 재무제표) | prov(잠정실적 공시 — codes 칸에 시작일,끝일,이름별 표본 수) | kosis(통계표 찾기 — codes 칸에 찾기:낱말 또는 표:ID) | local(?local 미리보기용 docs/local 묶음) | local-q(그중 분기 실적·잠정실적만 — 몇 분)"
+        description: "biz(사업정보) | own(주주·자사주·공급계약) | own-raw(응답 원본 키도) | fq(분기 전체 재무제표) | prov(잠정실적 공시 — codes 칸에 시작일,끝일,이름별 표본 수) | industry(업황 수집을 로컬 저장소로 — 시트에 안 씀) | kosis(통계표 찾기 — codes 칸에 찾기:낱말 또는 표:ID) | local(?local 미리보기용 docs/local 묶음) | local-q(그중 분기 실적·잠정실적만 — 몇 분)"
         default: "biz"
 
 permissions:
@@ -38,13 +38,14 @@ jobs:
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
           PYTHONUNBUFFERED: "1"
           DUMP_ACCT: ${{ inputs.dump }}
           DUMP_SEG: ${{ inputs.seg }}
           DEEP: ${{ inputs.deep }}
           RAW: ${{ inputs.mode == 'own-raw' && '1' || '' }}
         run: |
-          if [ "${{ inputs.mode }}" = "kosis" ]; then python tools/probe_kosis.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "prov" ]; then python tools/probe_prov.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "biz" ]; then python tools/probe_biz.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "local" ]; then STORE=local python batch.py --codes "${{ inputs.codes }}" --steps universe,snapshot,prices,flow,dart_q,dart_fq,dart_full,dart_holder,dart_emp,disclosure,prelim,dart_own,research,market,build && python tools/export_local.py && mkdir -p probe_biz && cp docs/local/*.json probe_biz/; elif [ "${{ inputs.mode }}" = "local-q" ]; then DART_Q_MINUTES=2 STORE=local python batch.py --codes "${{ inputs.codes }}" --steps universe,snapshot,prices,dart_q,disclosure,prelim,build && python tools/export_local.py && mkdir -p probe_biz && cp docs/local/*.json probe_biz/; elif [ "${{ inputs.mode }}" = "fq" ]; then python tools/probe_fq.py "${{ inputs.codes }}"; else python tools/probe_own.py "${{ inputs.codes }}"; fi
+          if [ "${{ inputs.mode }}" = "industry" ]; then STORE=local python batch.py --steps industry && mkdir -p probe_biz && cp local_db/industry_idx.csv probe_biz/; elif [ "${{ inputs.mode }}" = "kosis" ]; then python tools/probe_kosis.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "prov" ]; then python tools/probe_prov.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "biz" ]; then python tools/probe_biz.py "${{ inputs.codes }}"; elif [ "${{ inputs.mode }}" = "local" ]; then STORE=local python batch.py --codes "${{ inputs.codes }}" --steps universe,snapshot,prices,flow,dart_q,dart_fq,dart_full,dart_holder,dart_emp,disclosure,prelim,dart_own,research,market,build && python tools/export_local.py && mkdir -p probe_biz && cp docs/local/*.json probe_biz/; elif [ "${{ inputs.mode }}" = "local-q" ]; then DART_Q_MINUTES=2 STORE=local python batch.py --codes "${{ inputs.codes }}" --steps universe,snapshot,prices,dart_q,disclosure,prelim,build && python tools/export_local.py && mkdir -p probe_biz && cp docs/local/*.json probe_biz/; elif [ "${{ inputs.mode }}" = "fq" ]; then python tools/probe_fq.py "${{ inputs.codes }}"; else python tools/probe_own.py "${{ inputs.codes }}"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

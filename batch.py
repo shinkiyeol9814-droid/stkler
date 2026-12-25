@@ -29,7 +29,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
-from stkler import biz, dart, ecos, insight, naver, prelim, trade
+from stkler import biz, dart, ecos, insight, kosis, naver, prelim, trade
 from stkler.build import build_all
 from stkler.screen import streak
 from stkler import outlier
@@ -1169,7 +1169,7 @@ def step_biz_doc(st, meta, codes):
 
 
 def step_industry(st, meta, codes):
-    """업종별 생산·출하·재고·가동률 지수(한국은행 ECOS) — 통계표 두 개를 통째로 다시 받는다(하루 2회 호출)."""
+    """업종별 생산·출하·재고·가동률 지수(한국은행 ECOS, 세부 업종은 KOSIS) — 통째로 다시 받는다(하루 2회 + KOSIS 5회 호출)."""
     if not ecos.key():
         print("industry: ECOS_API_KEY 없음 — 건너뜀")
         return
@@ -1177,6 +1177,16 @@ def step_industry(st, meta, codes):
     rows = ecos.rows([(t, ecos.fetch(t, a, b)) for t in ("901Y032", "901Y035")], now_str())
     if len(rows) < 100:                                    # 표가 바뀌어 반쪽만 왔으면 앞 값을 지우지 않는다
         raise RuntimeError(f"업종 지수가 {len(rows)}줄뿐")
+    fine = []                                              # 세 자리 업종의 생산·출하·재고(KOSIS)
+    if kosis.key():
+        try:
+            fine = ecos.pack(kosis.points(kosis.fetch(today().year - ecos.YEARS, today().year)), now_str())
+            print(f"industry: KOSIS 세부 업종 {len({r['ind'] for r in fine})}개 · {len(fine)}줄")
+        except RuntimeError as e:
+            print(f"  ! 세부 업종은 앞 값을 그대로 둡니다: {e}")
+    if len(fine) < 200:
+        fine = [r for r in st.read("industry_idx") if len(str(r["ind"])) == 4 and r["kind"] in kosis.KIND.values()]
+    rows += fine
     st.replace("industry_idx", rows)
     print(f"industry: {len(rows)}줄 · 업종 {len({r['ind'] for r in rows})}개")
 

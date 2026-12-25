@@ -2472,7 +2472,7 @@
       const pc = (v) => (v == null ? "-" : `${v > 0 ? "+" : ""}${fmt.n(v, 1)}%`), cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
       const tb = document.createElement("div");
       tb.className = "card wide";
-      tb.innerHTML = `<h3>업종 지표 요약</h3><div class="sub">2020년 = 100 · 국가데이터처 광업제조업동향조사(한국은행 ECOS) · 국내 업종 전체의 통계로, 이 회사의 실적이 아니다</div>
+      tb.innerHTML = `<h3>업종 지표 요약</h3><div class="sub">2020년 = 100 · 국가데이터처 광업제조업동향조사(KOSIS · 한국은행 ECOS) · 국내 업종 전체의 통계로, 이 회사의 실적이 아니다</div>
         <div class="tbl-wrap"><table class="data"><thead><tr><th>지표</th><th>업종</th><th>최근 달</th><th>지수</th><th>전월 대비</th><th>전년 같은 달 대비</th></tr></thead><tbody>${L.map((x) => {
           const n = x.d[x.d.length - 1], p = x.d[x.d.length - 2], m = p?.v > 0 ? (n.v / p.v - 1) * 100 : null;
           return `<tr><td>${x.t}</td><td class="l">${esc(names[x.k])}${x.up ? ' <span class="muted">(큰 업종)</span>' : ""}</td><td>${n.label}</td><td>${idx(n.v)}</td><td class="${cls(m)}">${pc(m)}</td><td class="${cls(n.y)}">${pc(n.y)}</td></tr>`;

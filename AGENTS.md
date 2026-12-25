@@ -82,7 +82,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `stkler/outlier.py` | 이상값 점검 → `outlier` 탭. 아래 '이상값 점검' 참고 |
 | `stkler/trade.py` · `stkler/trade_items.py` | 관세청 품목별 수출(data.go.kr, `DATA_GO_KR_KEY`) · HS코드 ↔ 관련 종목 카탈로그(사용자의 stockapp2에서 옮김) |
 | `stkler/biz.py` | 사업정보: 정기보고서 원문(document.xml)에서 부문별 매출·수주잔고·가동률·관련 표. 수주잔고·가동률 해석은 사용자의 Stockapp `dart_fin.py`를 옮김 |
-| `stkler/ecos.py` | 업황: 한국은행 ECOS의 업종별 생산·출하·재고(901Y032)·생산능력·가동률(901Y035) 지수 → `industry_idx` 탭. 키 `ECOS_API_KEY` |
+| `stkler/ecos.py` | 업황: 한국은행 ECOS의 업종별 생산·출하·재고(901Y032)·생산능력·가동률(901Y035) 지수 → `industry_idx` 탭. 키 `ECOS_API_KEY`. 세 자리 업종의 생산·출하·재고는 `stkler/kosis.py`(KOSIS, 키 `KOSIS_API_KEY`) |
 | `stkler/prelim.py` | 잠정실적 공시(영업(잠정)실적·손익구조 변경) 읽기 → `prelim` 탭. 아래 '잠정실적' 참고 |
 | `stkler/insight.py` | 공시·리포트·뉴스·업종·지수·환율·경제지표 수집, 시장심리 지수 계산 |
 | `tools/probe_biz.py` | 사업정보 수집 시험(`probe.yml`, 시트에 안 씀) — 결과 JSON을 docs/local에 두면 화면 확인 |
@@ -274,8 +274,9 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - 줄 = 업종 × 지표: ind `K`+업종코드(KSIC 2~3자리, `KC` 제조업 전체 — 화면이 숫자 열을 6자리로 맞추므로 K를 붙인다), kind prod·ship·inv·util은 계절조정, 뒤에 0이 붙으면 원지수, cap은 원지수뿐.
   화면은 수준은 계절조정, 전년 같은 달 대비는 원지수로 낸다. 종목과는 기업개요 `induty_code` 앞 3자리 → 2자리로 잇는다. ECOS 표의 코드가 KSIC과 어긋나는 업종이 있어 `ecos.ksic`이 고친다.
 - **국내 업종 전체의 통계다 — 회사 실적이 아니다.** 화면에도 그렇게 적는다. 제조업만 있다.
-- ECOS에는 출하·생산·재고가 두 자리 업종까지만 있다(반도체·전자부품 따로 없음, 2026-12-26 전체 표 목록 확인). 세 자리는 국가데이터처 KOSIS에만 있고 별도 인증키가 필요하다.
-  화면은 세 자리 값이 탭에 있으면(`K261`의 ship 등) 그것을, 없으면 두 자리 값을 '큰 업종'으로 보여 준다.
+- ECOS에는 출하·생산·재고가 두 자리 업종까지만 있어(반도체·전자부품이 한 묶음) 세 자리(`K261`)는 `stkler/kosis.py`가 국가데이터처 KOSIS 표 DT_1F02001에서 받는다(키 `KOSIS_API_KEY`, 2026-12-26).
+  두 표의 두 자리 값은 같다. KOSIS는 깃허브에서 연결이 가끔 안 된다 — 여러 번 다시 해 보고, 그래도 안 되면 시트에 있던 세 자리 값을 그대로 둔다.
+  화면은 세 자리 값이 없는 지표(조선·의약품의 재고 등)만 두 자리 값을 '큰 업종'으로 보여 준다. 수집만 시험하려면 `probe.yml` mode=industry(시트에 안 씀).
 
 ### 사업의 내용 원문 (`biz_doc` 탭, 2026-12-25)
 - `biz.full_text`가 원문의 'II. 사업의 내용'을 절마다 글과 표로 뽑는다(그림은 '(그림)'). 화면(app.js `docView`)이 `DecompressionStream`으로 풀어 그린다. 원문 글은 늘 `esc()`를 거칠 것.

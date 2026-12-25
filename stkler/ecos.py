@@ -1,7 +1,7 @@
 """
 업황 — 업종별 생산·출하·재고 지수와 가동률 (한국은행 ECOS OpenAPI, 원자료는 국가데이터처 광업제조업동향조사). 키 ECOS_API_KEY.
 
-  901Y032 산업별 생산/출하/재고 지수 (KSIC 두 자리 업종) · 901Y035 제조업 생산능력/가동률 지수 (세 자리까지)
+  901Y032 산업별 생산/출하/재고 지수 (KSIC 두 자리 업종 — 세 자리는 kosis.py) · 901Y035 제조업 생산능력/가동률 지수 (세 자리까지)
   한 번에 통계표 하나를 통째로 받는다(항목 코드를 비우면 모든 업종 × 모든 지수). 매달 말쯤 지난달 값이 나온다.
 
 종목과는 기업개요의 업종코드(KSIC)로 잇는다: '26221' → 262 전자부품, 26 전자·통신장비. 화면이 앞자리로 찾는다.
@@ -80,6 +80,10 @@ def rows(raw, now):
                 continue
             x = by.setdefault((c, kd), {"name": label(r["ITEM_NAME1"]) if c != "C" else "제조업 전체", "v": {}})
             x["v"][r["TIME"]] = float(r["DATA_VALUE"])
+    return pack(by, now)
+
+
+def pack(by, now):
     out = []
     for (c, kd), x in sorted(by.items()):
         a, b = min(x["v"]), max(x["v"])

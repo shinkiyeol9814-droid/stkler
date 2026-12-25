@@ -28,7 +28,7 @@
 | GCP 프로젝트 | `stkbutler` — Google Sheets API 사용 |
 | 배치용 서비스 계정 | `stkbutler-batch@stkbutler.iam.gserviceaccount.com` (시트 편집자) |
 | 로그인용 OAuth 클라이언트 | `stkbutler-web` (승인된 원본: github.io, localhost:8000) — 동의 화면 *게시됨*, 개인정보처리방침 `docs/privacy.html` |
-| GitHub 시크릿 | `GCP_SA_JSON`, `SHEET_ID`, `DART_API_KEY`(직접 발급 후 등록), `DATA_GO_KR_KEY`(data.go.kr 관세청 품목별 수출입실적 — 없으면 수출 단계만 건너뜀), `ECOS_API_KEY`(한국은행 ECOS 인증키 — 없으면 업황 단계만 건너뜀) |
+| GitHub 시크릿 | `GCP_SA_JSON`, `SHEET_ID`, `DART_API_KEY`(직접 발급 후 등록), `DATA_GO_KR_KEY`(data.go.kr 관세청 품목별 수출입실적 — 없으면 수출 단계만 건너뜀), `KOSIS_API_KEY`(국가데이터처 KOSIS 인증키 — 업황의 세부 업종, 없으면 큰 업종만), `ECOS_API_KEY`(한국은행 ECOS 인증키 — 없으면 업황 단계만 건너뜀) |
 | 정기 실행 | cron-job.org 잡 `stkler_tick` → `repository_dispatch`(tick) → `scheduler.yml` (아래) |
 
 ## 정기 실행 (cron-job.org)

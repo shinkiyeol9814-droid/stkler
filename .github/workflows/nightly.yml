@@ -66,6 +66,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          KOSIS_API_KEY: ${{ secrets.KOSIS_API_KEY }}
           PYTHONUNBUFFERED: "1"
         run: |
           if [ -z "$GCP_SA_JSON" ] || [ -z "$SHEET_ID" ]; then
