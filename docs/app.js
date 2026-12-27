@@ -458,7 +458,8 @@
       const i = (k) => h.indexOf(k);
       return rows.filter((r) => r[i("code")] !== undefined && r[i("code")] !== "")
         .map((r) => [pad(r[i("code")]), r[i("name")], r[i("market")], Math.round(Number(r[i("mktcap")] || 0) / 1e8),
-          r[i("price")] === "" || r[i("price")] == null ? null : +r[i("price")], r[i("chg")] === "" || r[i("chg")] == null ? null : +r[i("chg")]]);   // 현재가·등락은 낮에도 갱신(insight 배치)
+          r[i("price")] === "" || r[i("price")] == null ? null : +r[i("price")], r[i("chg")] === "" || r[i("chg")] == null ? null : +r[i("chg")],   // 현재가·등락은 낮에도 갱신(insight 배치)
+          listed(r[i("mktcap")], r[i("price")])]);
     }
     if (action === "screen") {             // 스크리너 지표 표 — 세션 동안 한 번만 읽는다
       if (!state.screen) {
@@ -2243,6 +2244,8 @@
   };
 
   // ------------------------------------------------------------------ 화면
+  /** 상장주식수 = 시가총액 ÷ 주가(같은 때 받은 값이라 정수로 떨어진다). 사업보고서의 발행주식수는 1년에 한 번이라 증자·분할이 늦다. */
+  function listed(cap, price) { return +cap > 0 && +price > 0 ? Math.round(cap / price) : null; }
   function header(co) {
     const u = state.universe.find((x) => x[0] === co.code);                   // 현재가·등락은 낮에도 갱신되는 universe 값이 더 새롭다
     const s = { ...(co.snap || {}), ...(u?.[4] != null ? { price: u[4] } : {}), ...(u?.[5] != null ? { chg: u[5] } : {}) };
@@ -2252,6 +2255,7 @@
     const up = s.target_price && s.price ? (s.target_price / s.price - 1) * 100 : null;
     const roe = rows(co.N).filter((r) => r.freq === "Y" && !r.est).slice(-1)[0]?.roe;
     const watch = LS.get("watch", []);
+    const shares = u?.[6] ?? listed(co.snap?.mktcap, co.snap?.price);
     return `<div class="co-head">
       <div class="co-title">
         <button class="star ${watch.includes(co.code) ? "on" : ""}" data-star="${co.code}" title="관심기업">★</button>
@@ -2262,6 +2266,7 @@
       <div class="metrics">
         <span>${co.code}</span><span>${esc(co.market || "")}</span>
         <span>시가총액<b>${fmt.cap(s.mktcap)}</b></span>
+        <span title="상장주식수(이 종목 코드 기준) = 시가총액 ÷ 주가">주식수<b>${shares ? fmt.n(shares) + "주" : "-"}</b></span>
         <span>ROE<b>${fmt.pct(roe)}</b></span>
         <span>PER<b>${fmt.n(s.per, 2)}</b></span>
         <span>fPER<b>${fmt.n(s.fper, 2)}</b></span>
