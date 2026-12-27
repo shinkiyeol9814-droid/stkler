@@ -11,6 +11,7 @@ seg          : biz 탭에서 최신 보고서의 부문별 매출이 빈 종목 
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
 size         : 탭별 글자 수(구글시트는 칸 수와 별개로 내용이 너무 커지면 저장을 거부한다) + biz_doc의 보고서별 크기. 읽기만
+size  파일   : 위와 같고, 시트별 합계를 {"db": 본 시트, "doc": Stkler_DOC(못 열면 null)}로 파일에도 적는다(nightly.yml이 배치 끝에 부른다)
 movedoc      : 본 시트의 biz_doc 탭을 Stkler_DOC로 복사 → 다시 읽어 줄마다 대조 → 모두 같을 때만 본 시트의 탭을 지운다
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
@@ -233,7 +234,7 @@ def do_movedoc(st):
     sys.exit("본 시트에서 지우지 못함")
 
 
-def do_size(st):
+def do_size(st, path=""):
     from concurrent.futures import ThreadPoolExecutor
     big = {"biz_doc": 40, "biz": 200, "company": 300, "flow_s": 400, "own": 400, "fin_q": 300}
 
@@ -254,14 +255,19 @@ def do_size(st):
         return w.title, n, rows, per
 
     with ThreadPoolExecutor(3) as ex:
-        res = sorted(ex.map(one, [*st.sh.worksheets(), *([st._ws["biz_doc"]] if "biz_doc" in st._ws else [])]), key=lambda x: -x[1])
-    for t, n, rows, per in res:
+        tabs = st.sh.worksheets()
+        res = list(ex.map(one, [*tabs, *(st.doc.worksheets() if st.doc else [])]))
+    chars = {"db": sum(x[1] for x in res[:len(tabs)]),      # 한도는 시트마다 따로다
+             "doc": sum(x[1] for x in res[len(tabs):]) if st.doc else None}
+    for t, n, rows, per in sorted(res, key=lambda x: -x[1]):
         print(f"  {t:16}{n / 1e6:>8.1f}백만 자 {rows:>8,}줄")
         for k in range(4):
             v = [z[k] for z in per if len(z) > k]
             if v:
                 print(f"      {k + 1}번째 보고서 {len(v):,}건 · {sum(v) / 1e6:.1f}백만 자 · 평균 {sum(v) // len(v):,}")
-    print(f"  합계 {sum(x[1] for x in res) / 1e6:.1f}백만 자")
+    print("  합계 " + " · ".join(f"{nm} {'못 잼' if v is None else f'{v / 1e6:.1f}백만 자'}" for nm, v in (("Stkler_DB", chars["db"]), ("Stkler_DOC", chars["doc"]))))
+    if path:
+        Path(path).write_text(json.dumps(chars), encoding="utf-8")
 
 
 def do_bl(st):
@@ -353,7 +359,7 @@ def main():
         do_movedoc(st)
         return
     if mode == "size":
-        do_size(st)
+        do_size(st, arg)
         return
     if mode == "bl":
         do_bl(st)

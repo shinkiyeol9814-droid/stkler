@@ -75,6 +75,18 @@ jobs:
           TZ=Asia/Seoul date '+%F %H:%M KST' > batch.start
           python batch.py --steps "${{ inputs.steps || 'all' }}" --codes "${{ inputs.codes }}" | tee batch.log
 
+      # 시트 글자 수 — 약 2억 자를 넘으면 구글이 모든 저장을 거부한다(2026-12-26). 읽기만 하고 4분쯤 걸린다.
+      # 실패하거나 시간을 넘겨도 배치 결과와 Heartbeat는 그대로이고, status.json의 last_full.chars가 null이 된다.
+      - name: Sheet size
+        if: ${{ !cancelled() && steps.guard.outputs.skip != 'true' && (inputs.steps || 'all') == 'all' && (inputs.codes || '') == '' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          GCP_SA_JSON: ${{ secrets.GCP_SA_JSON }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: python tools/pack_sheet.py size sheet_size.json
+
       - name: Heartbeat
         if: always() && steps.guard.outputs.skip != 'true'
         env:
@@ -91,11 +103,16 @@ jobs:
               full = json.load(open("docs/status.json", encoding="utf-8")).get("last_full")
           except Exception:
               full = None
+          try:
+              chars = json.load(open("sheet_size.json", encoding="utf-8"))
+          except Exception:
+              chars = None      # 이번 배치에서 못 잼 — 앞날 값을 이어 쓰지 않는다
           if os.environ.get("FULL") == "true":      # 전 단계·전 종목 실행만 — 일부만 돌린 수동 실행은 앞 기록을 그대로 둔다
               full = {"start": open("batch.start").read().strip() if os.path.exists("batch.start") else "",
                       "end": stamp, "run": int(os.environ.get("GITHUB_RUN_NUMBER") or 0),
                       "done": any(l.startswith("DART: 호출") for l in lines),      # batch.py의 마지막 줄 — 없으면 도중에 끊긴 것
-                      "failed": [l[2:].strip()[:120] for l in lines if l.startswith("!!")]}
+                      "failed": [l[2:].strip()[:120] for l in lines if l.startswith("!!")],
+                      "chars": chars}
           json.dump({"last_run": stamp, "last_full": full,
                      "summary": [l for l in lines if ":" in l and not l.startswith("  !")][-12:]},
                     open("docs/status.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)

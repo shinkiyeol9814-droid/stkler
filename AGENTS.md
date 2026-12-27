@@ -100,7 +100,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `docs/changelog.json` | 앱의 '버전 이력'(사이드바 위 버전 단추). **아래 '버전 이력 규칙' 참고** |
 | `docs/config.js` | OAuth 클라이언트 ID·시트 ID(공개 값). `?local` 로컬 모드, `?surge=local` |
 | `docs/privacy.html` | 개인정보처리방침 — OAuth 앱 '게시' 상태에 필요(지우지 말 것) |
-| `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + Heartbeat(status.json 커밋) |
+| `.github/workflows/nightly.yml` | 매일 01:30 KST 전 단계 + 시트 글자 수 재기 + Heartbeat(status.json 커밋) |
 | `.github/workflows/insight.yml` | 평일 KST 08:30·12:30·16:30·19:30 인사이트 단계 + universe(현재가·등락을 낮에도 갱신) |
 | `.github/workflows/price.yml` | 평일 장중 현재가·등락·시가총액만(`--steps price`, 1분 안). 시트를 쓰는 다른 실행이 있으면 건너뛴다 |
 | `worker/price.js` | 실시간 시세 중계 + 계정별 저장(`/prefs`) (Cloudflare Worker `stkler-price`, 2026-12-23). 한국투자증권 API로 **시세 조회만** 한다 — 주문·계좌 API를 넣지 말 것(같은 키로 주문도 된다). 비밀값(`KIS_APP_KEY`·`KIS_APP_SECRET`·`ALLOW_EMAIL`)과 KV 바인딩은 Cloudflare에만. 자동 배포가 아니다: 고치면 사용자가 Cloudflare 편집 화면에 붙여 넣는다. 설정 점검은 `/health`(값 없이 되는지만) |
@@ -214,6 +214,7 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - **⚠️ 글자 수 한도:** 칸 수와 별개로 시트 내용이 약 2억 자를 넘으면 구글이 **모든 저장을 거부한다**("This document is too large to continue editing").
   2026-12-26 새벽 원문(`biz_doc` 6,300만 자)을 본 시트에 쌓다가 dart_own 뒤 모든 단계가 실패했다 → `biz_doc`를 Stkler_DOC로 옮겼다(`store.AWAY`, 화면은 `sheets()`가 탭 이름으로 가른다).
   옮긴 뒤 본 시트 약 1.4억 자. 큰 글을 담는 탭을 더하기 전에 `sheet.yml` mode=size로 잴 것.
+  2026-12-28부터 새벽 배치가 끝에 두 시트의 글자 수를 재서 `docs/status.json`의 `last_full.chars`에 남긴다. 아침 점검이 1.7억 자를 넘으면 알린다(아래 '확인할 곳').
 - 시트 전체 한도 1,000만 셀이지만 **칸 수가 많으면 구글이 파일을 여는 데 오래 걸린다** — 620만 칸일 때 몇 분 쉰 뒤 첫 읽기 11~14초.
   그래서 2026-12-15에 `price_m`·`dart_q`·`dart_y`(여기까지 132만 칸)와 `naver_fin`을 종목당 한 줄로 묶어 84만 칸으로 줄였다 — 132만 칸일 때 40분·7분 쉰 뒤 첫 읽기 4.6초·3.7초, 84만 칸일 때 4.4초·4.5초로 같았다 — 칸을 더 줄여도 이득이 없다(누가 앱을 열어 두면 깨어 있어 0.5초로 나오니 잴 때 30분 넘게 쉴 것)(`store.PACKED`, 실제 탭 이름 `{탭}_c`,
   열 code·json). 코드는 예전처럼 `st.read("price_m")`로 dict 목록을 주고받는다. append는 줄을 덧붙이고, 12,000줄을 넘으면 다시 모은다.
@@ -468,6 +469,8 @@ python -m http.server 8000 --directory docs                                    #
   `!! 단계 실패:`가 있으면 그 단계만 실패한 것(다음 단계는 돌았다).
 - `docs/status.json`: `last_run`·`summary`는 마지막 nightly 실행(일부만 돌린 수동 실행 포함), `last_full`은 전 단계·전 종목 배치의
   시작·끝·실행 번호·실패 단계. 새벽 배치가 돌았는지는 `last_full`로 본다(2026-12-16·23: 아침 수동 실행이 `last_run`을 덮어 '빠짐'으로 잘못 봤다).
+  `last_full.chars`는 그 배치 끝에 잰 글자 수 `{"db": Stkler_DB, "doc": Stkler_DOC}`(정수, nightly의 'Sheet size' 단계 → `pack_sheet.py size`). 한도는 시트마다 따로라 합치지 말 것.
+  `chars`가 null이면 그 배치에서 못 잰 것, `doc`만 null이면 Stkler_DOC를 못 연 것 — 앞날 값을 이어 쓰지 않는다. 재기가 실패해도 배치는 실패로 치지 않는다.
 - `python tools/check_night.py [--sheet] [--date YYYY-MM-DD]`: 새벽 배치 점검(읽기만, gh 로그인 필요). 단계 누락·실패·종목 수 부족·수출 호출 실패·낮 갱신·사이트를 보고 '판정'을 찍는다.
   사용자 PC의 Claude 예약 작업 `stkler-batch-check`가 매일 아침 부른다. 단계를 더하면 `STEPS`도 고칠 것.
 - GCP 콘솔(프로젝트 `stkbutler`) → Google 인증 플랫폼: 게시 상태·사용자 수(100명 한도).
