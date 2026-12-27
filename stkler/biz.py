@@ -777,7 +777,11 @@ def _old_segments(txt, fy, rev):
             continue
         t, rows, _ = read
         rows = [[re.sub(r"^매출액? · ", "", n), v] for n, v in rows]
+        if any(n.endswith(" · 순매출액") for n, _ in rows):         # 부문마다 총매출액·내부매출·순매출액을 적은 표(화승코퍼레이션)는 순매출액만
+            rows = [[n.replace(" · 순매출액", ""), v] for n, v in rows if n == "합계" or n.endswith(" · 순매출액")]
         cur = [[n, v[t["cur"]]] for n, v in rows if v[t["cur"]] is not None]
+        if not 0.95 <= sum(v for n, v in cur if n != "합계") / rev <= 1.05:      # 합계 줄만 맞고 품목이 겹치거나 빠진 표
+            continue
         names = [n.replace(" ", "") for n, _ in rows if n != "합계"]
         if len(cur) < 2 or len(names) > 12 or not 0.99 <= (_seg_total({"cur": cur}) or 0) / rev <= 1.01 or \
                 sum(bool(_REGION.match(n)) for n in names) * 2 >= len(names) or any(re.search(r"차입금|자본|부채|자산|원가", n) for n in names):
@@ -1410,7 +1414,7 @@ def merge(obj, rep, got, keep=13):
         if seg.get("years"):
             s = obj.setdefault("seg", {})
             s[p[:4]] = seg["years"]
-            for old in sorted(s)[:-5]:
+            for old in sorted(s)[:-6]:                    # 최근 셋 + 3·6·9년 전
                 s.pop(old)
         for y, v in (rd.get("years") or {}).items():
             obj.setdefault("rdy", {}).setdefault(str(y), v) if str(y) != p[:4] else obj.setdefault("rdy", {}).__setitem__(str(y), v)
