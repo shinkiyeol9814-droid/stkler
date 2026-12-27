@@ -450,6 +450,20 @@ def sections(txt):
     return out
 
 
+def detail_sections(txt, kw):
+    """보고서 끝 'XII. 상세표' 장으로 빼 둔 소절(본문에는 '상세표-5 참조'만 있다 — 한국무브넥스) [(제목, 본문, 본문 시작 위치)]."""
+    ts = list(_TITLE.finditer(txt))
+    i = next((i for i, t in enumerate(ts) if re.match(r"[IVXⅠ-Ⅻ]+\s*\.\s*상세표", _txt(t.group(1)))), None)
+    out = []
+    for k in range(i + 1, len(ts)) if i is not None else ():
+        name = _txt(ts[k].group(1))
+        if not re.match(r"\d+\s*\.", name):              # 다음 장(전문가의 확인)·첨부 문서
+            break
+        if re.search(kw, name):
+            out.append((name, txt[ts[k].end():ts[k + 1].start() if k + 1 < len(ts) else len(txt)], ts[k].end()))
+    return out
+
+
 def _short(title):
     return re.sub(r"^\d+\.\s*|\([^)]*\)", "", title).strip()
 
@@ -626,6 +640,8 @@ def _label_rows(cand):
     if len(sums) == 2 and {n for n, _ in sums} in ({"내수", "수출"}, {"국내", "해외"}):       # 합계 아래 내수·수출만 있고 둘을 더한 줄이 없다(마음AI)
         tot = [a if b is None else b if a is None else round(a + b, 1) for a, b in zip(sums[0][1], sums[1][1])]
     # 묶음 합계 줄이 있으면(부문마다 수출·내수·합계) 그 묶음은 합계 줄만. 합계가 두 겹이면 바깥 것을, 바깥이 하나뿐이면 안쪽 것을 쓴다
+    # '차부품 | 소계 | 수출·내수·합계'처럼 소계 안을 다시 나눈 줄은 '차부품 | 합계'와 같다(한국무브넥스)
+    body = [([path[0], *path[2:]] if len(path) > 2 and _SUBTOTAL.match(path[1].replace(" ", "")) else path, v) for path, v in body]
     subs = [tuple(path[:-1]) for path, _ in body if len(path) > 1 and _SUBTOTAL.match(path[-1].replace(" ", ""))]
     outer = {a for a in subs if not any(b != a and a[:len(b)] == b for b in subs)}
     heads = {tuple(path[:1]) for path, _ in body}
@@ -712,7 +728,7 @@ def segments(txt, fy, rev=None):
     rev(그 보고서의 매출)가 있으면 검산해 단위를 바로잡고, 자릿수가 어긋난 표(자회사 하나의 표 등)는 넘어가 맞는 표를 찾는다."""
     secs = sections(txt)
     single = off = None                              # single: 품목이 하나뿐인 회사(한미반도체) — 나눌 게 없어도 매출 합계는 보여 준다
-    order = [s for s in secs if re.search(r"매출", s[0])] + [s for s in secs if re.search(r"주요\s*제품", s[0])]
+    order = [s for s in secs if re.search(r"매출", s[0])] + detail_sections(txt, "매출") + [s for s in secs if re.search(r"주요\s*제품", s[0])]
     for title, body, base in order:
         after = 0                                    # 마지막 큰 표가 끝난 곳 — 그 뒤의 글이 이 표의 제목이다
         for tm in _TABLE.finditer(body):
@@ -742,7 +758,41 @@ def segments(txt, fy, rev=None):
                 return got
             if rows and cur and not single and "매출" in title:
                 single = got
-    return single or off
+    return single or off or (_old_segments(txt, fy, rev) if not secs else None)
+
+
+def _old_segments(txt, fy, rev):
+    """소절 제목이 없는 옛 보고서(2019년 무렵까지) — 어느 표가 매출 표인지 제목으로 알 수 없어, 장 전체에서 합계가 그 보고서의 매출과 ±1%로 맞는 표만 쓴다.
+    기간이 많은 표를 먼저(회사별 2개년 표보다 부문별 3개년 표 — 한국무브넥스)."""
+    m = re.search(r"<TITLE[^>]*>\s*I{1,2}\.\s*사업의\s*내용\s*</TITLE>", txt)
+    if not m or not rev or rev <= 10:
+        return None
+    end = re.search(r"<TITLE[^>]*>\s*III\.", txt[m.end():])
+    body, best = txt[m.end():m.end() + end.start() if end else len(txt)], None
+    for tm in _TABLE.finditer(body):
+        g = _unfold(grid(tm.group(0)))
+        mult = table_unit(body, tm.start(), g)[0] if len(g) >= 3 else None
+        read = mult and _sales_rows(g, mult, fy, rev)
+        if not read:
+            continue
+        t, rows, _ = read
+        rows = [[re.sub(r"^매출액? · ", "", n), v] for n, v in rows]
+        cur = [[n, v[t["cur"]]] for n, v in rows if v[t["cur"]] is not None]
+        names = [n.replace(" ", "") for n, _ in rows if n != "합계"]
+        if len(cur) < 2 or len(names) > 12 or not 0.99 <= (_seg_total({"cur": cur}) or 0) / rev <= 1.01 or \
+                sum(bool(_REGION.match(n)) for n in names) * 2 >= len(names) or any(re.search(r"차입금|자본|부채|자산|원가", n) for n in names):
+            continue
+        years = []
+        for n, v in rows:
+            d = {}
+            for i, y in sorted(t["years"].items()):          # 같은 해의 둘째 열은 비중이다
+                if v[i] is not None:
+                    d.setdefault(y, v[i])
+            years.append([n, d])
+        k = len(set(t["years"].values()))
+        if best is None or k > best[0]:
+            best = (k, {"cur": cur[:20], "years": years[:20]})
+    return best and best[1]
 
 
 # ---------------------------------------------------------------- 연구개발비
@@ -1207,7 +1257,7 @@ def parse_name(nm):
     return {"period": f"{m.group(2)}.{m.group(3)}", "annual": m.group(1) == "사업", "nm": re.sub(r"\s+", " ", nm).strip()}
 
 
-VER = 10     # 해석이 바뀌면 올린다(10: 부문·지역 매출을 보고서 매출로 검산 2026-12-23, 9: 한 묶음에만 있는 소계·값으로 찾은 소계 빼기, 품목 하나뿐인 회사, 지역 합 검산 2026-12-19, 8: 직원 현황·단일 부문 표시·옛 사업보고서의 수주잔고·가동률·지역 보관 2026-12-19, 7: 옛날 순 연도 열·'제 N(당) 기'·묶음 합계·지역 매출 2026-12-19, 3: 부문 영업이익, 4: 사업의 개요 본문 2026-12-14, 5: 기간별 % 가동률 표 2026-12-15, 6: 부문 영업이익 XBRL 표·누적·이름 맞추기 2026-12-16) — 낮은 판의 종목은 2단계에서 원문을 다시 읽는다
+VER = 11     # 해석이 바뀌면 올린다(11: '상세표'로 빼 둔 매출 표, 소절 제목이 없는 옛 보고서 2026-12-27, 10: 부문·지역 매출을 보고서 매출로 검산 2026-12-23, 9: 한 묶음에만 있는 소계·값으로 찾은 소계 빼기, 품목 하나뿐인 회사, 지역 합 검산 2026-12-19, 8: 직원 현황·단일 부문 표시·옛 사업보고서의 수주잔고·가동률·지역 보관 2026-12-19, 7: 옛날 순 연도 열·'제 N(당) 기'·묶음 합계·지역 매출 2026-12-19, 3: 부문 영업이익, 4: 사업의 개요 본문 2026-12-14, 5: 기간별 % 가동률 표 2026-12-15, 6: 부문 영업이익 XBRL 표·누적·이름 맞추기 2026-12-16) — 낮은 판의 종목은 2단계에서 원문을 다시 읽는다
 
 
 FIX = 1      # 해석은 그대로인데 못 받은 보고서를 다시 찾아야 할 때 올린다 — 읽은 것은 두고 빠진 보고서만 받는다(1: 원문 없는 정정본 2026-12-17)

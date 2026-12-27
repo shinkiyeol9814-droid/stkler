@@ -7,6 +7,7 @@ drop  탭     : SCHEMA에 없고 내용이 빈 탭만 지운다
 check        : 데이터 점검 화면(docs/datacheck.js)과 같은 범위를 읽어 탭별로 들어온 종목 수만 찍는다(공개 로그라 종목·값은 안 찍음)
 probe 초,초  : 그만큼 쉰 뒤 첫 응답까지 걸린 시간(읽기만). 누가 앱을 열어 두면 시트가 깨어 있어 짧게 나온다.
 util         : biz 탭에서 원문 표(T)에 기간별 % 가동률 표가 있는데 그 기간 가동률(ut)이 빈 종목 수(읽기만, biz.VER 5 확인용)
+seg          : biz 탭에서 최신 보고서의 부문별 매출이 빈 종목 수와 종목코드 보기(읽기만)
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
 size         : 탭별 글자 수(구글시트는 칸 수와 별개로 내용이 너무 커지면 저장을 거부한다) + biz_doc의 보고서별 크기. 읽기만
@@ -122,6 +123,25 @@ def do_check(st):
     last12 = sorted({q for v in qs.values() for q in v})[-12:]
     n = sorted(len(v & set(last12)) for v in qs.values())
     print(f"  분기 재무 최근 12분기 {last12[0]}~{last12[-1]}: 12개 모두 {sum(x == 12 for x in n):,}종목 · 8개 이상 {sum(x >= 8 for x in n):,} · 전체 {len(n):,}")
+
+
+def do_seg(st):
+    w = st._ws["biz"]
+    n, miss, some = 0, [], []
+    for i in range(2, w.row_count + 1, 200):
+        for r in w.get(f"A{i}:E{min(i + 199, w.row_count)}", value_render_option=RAW):
+            try:
+                o = json.loads(r[4])
+            except (ValueError, IndexError, TypeError):
+                continue
+            n += 1
+            p = max((o.get("src") or {}).values(), default="")
+            if not (o.get("sq") or {}).get(p):
+                (some if o.get("sq") else miss).append(str(r[0]).zfill(6))
+        time.sleep(PAUSE)
+    print(f"biz {n:,}종목 · 부문 매출이 하나도 없음 {len(miss):,} · 최신 보고서만 빔 {len(some):,}")
+    print("  하나도 없음:", ",".join(miss[:120]))
+    print("  최신만 빔:", ",".join(some[:60]))
 
 
 def do_util(st):
@@ -340,6 +360,9 @@ def main():
         return
     if mode == "screen":
         do_screen(st)
+        return
+    if mode == "seg":
+        do_seg(st)
         return
     if mode == "util":
         do_util(st)
