@@ -7,6 +7,8 @@ window.STK_CONFIG = {
   SHEET_ID: "1Tr4rqxK_NXzPxQA257FwqL053rIiRJITvw1kEsc6Pz4",
   // '사업의 내용' 원문만 따로 둔 구글시트(Stkler_DOC). 배치(stkler/store.py)도 이 줄에서 ID를 읽는다. 볼 사람에게 위 시트와 함께 공유할 것
   DOC_SHEET_ID: "1MmjXLT_3H7zeJdGFfqSzXi7_oZRFgIZtFdp9ygbjiz0",
+  // 종목별 큰 탭(company·biz·flow_s·own·fin_q)을 둔 구글시트(Stkler_STOCK). 배치도 이 줄에서 ID를 읽는다. 위 두 시트와 같은 사람에게 공유할 것
+  STOCK_SHEET_ID: "1YdXChmVnqjLcg3Jf725T5a2P1jbWg1bDEIHAboyYK_I",
   // 실시간 시세 중계(worker/price.js, Cloudflare). 비우면 장중 배치 시세만 쓴다
   PRICE_URL: "https://stkler-price.shinkiyeol9814.workers.dev",
 };

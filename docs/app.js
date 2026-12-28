@@ -108,10 +108,13 @@
   }
   // 시트는 한동안 안 읽으면 잠든다 — 깨어 있으면 0.2초, 자다 깨면 약 4~5초(2026-12-15 실측, 132만 칸. 620만 칸일 때는 11~14초). 4분 쉬면 잠들고 1분은 괜찮다.
   const COLD_AFTER = 90000;
-  const isCold = () => CFG.API_URL !== "local" && Date.now() - LS.get("warm", 0) > COLD_AFTER;
+  // 탭이 어느 시트 파일에 있는가 — 여기 없으면 Stkler_DB. stkler/store.py의 AWAY와 같아야 한다. 잠드는 것도 파일마다 따로다.
+  const AWAY = { biz_doc: "DOC", company: "STOCK", biz: "STOCK", flow_s: "STOCK", own: "STOCK", fin_q: "STOCK" };
+  const warmKey = (tab) => (AWAY[tab] ? `warm:${AWAY[tab]}` : "warm");
+  const isCold = (tab) => CFG.API_URL !== "local" && Date.now() - LS.get(warmKey(tab), 0) > COLD_AFTER;
   function netStart(key) {                    // 요청을 보내기 전에 등록 — 응답 대기 시간도 진행률에 든다
     const tab = key.split("!")[0];
-    const cold = isCold();
+    const cold = isCold(tab);
     const job = { key, name: NET_NAMES[tab] || tab, got: 0, t0: performance.now(), cold, ms: cold ? 5000 : net.tm[key] || 1500,
       est: net.sz[key] || (key.endsWith("!A:A") ? 30e3 : NET_GUESS[tab]) || 100e3, done: false };
     net.jobs.set(++net.seq, job);
@@ -146,8 +149,9 @@
   }
 
   async function sheets(range, quiet = false, again = false) {
-    const doc = range.startsWith("biz_doc!");      // 원문은 다른 시트(Stkler_DOC)에 있다
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${doc ? CFG.DOC_SHEET_ID : CFG.SHEET_ID}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
+    const tab = range.split("!")[0], away = AWAY[tab];
+    const id = away ? CFG[`${away}_SHEET_ID`] : CFG.SHEET_ID;
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
     await needToken();
     const t0 = performance.now();
     const job = quiet ? { done: true, got: 0, est: 1, t0, ms: 1 } : netStart(netKey(range));
@@ -163,12 +167,12 @@
       // 동의 화면에서 'Google Sheets' 항목을 체크하지 않으면 토큰에 권한이 없어 403이 난다 — 시트 공유와는 별개
       const body = await r.text().catch(() => "");
       if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(body)) { state.needConsent = true; throw new AuthError(SCOPE_MSG); }
-      if (doc) throw new Error("원문 시트(Stkler_DOC)를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.");
+      if (away) throw Object.assign(new Error(`${away === "DOC" ? "원문" : "종목 데이터"} 시트(Stkler_${away})를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.`), { ask: id });
       throw new AuthError("이 계정은 아직 접근 권한이 없습니다.", true);
     }
     if (!r.ok) throw Object.assign(new Error(`시트 읽기 실패 (${r.status})`), { status: r.status });
     const body = quiet ? await r.text() : await readCounted(r, netKey(range), job);
-    try { LS.set("warm", Date.now()); } catch { /* 저장 공간 부족은 무시 */ }
+    try { LS.set(warmKey(tab), Date.now()); } catch { /* 저장 공간 부족은 무시 */ }
     if (window.STK_DEBUG) console.log(`[sheets] ${range} ${Math.round(performance.now() - t0)}ms ${Math.round(body.length / 1024)}KB`);
     return JSON.parse(body).values || [];
   }
@@ -266,7 +270,10 @@
   function keepWarm() {
     if (CFG.API_URL === "local" || !state.token || document.visibilityState !== "visible" || Date.now() - lastUse > 30 * 60000) return;
     watchPrice().catch(() => {});
+    wakeStock();
   }
+  /** 종목별 시트(Stkler_STOCK)를 한 칸 읽어 깨워 둔다 — 종목을 누를 때 기다리지 않게. 공유 안 됨 안내는 종목 화면이 한다. */
+  function wakeStock() { if (CFG.API_URL !== "local") sheets("company!A1", true).catch(() => {}); }
   /** 시세 시각 한 칸(universe!I2)을 읽어, 장중 배치(price.yml)가 새로 썼으면 종목 목록을 다시 받아 화면의 시세만 바꾼다. */
   let priceBusy = false;
   async function watchPrice() {
@@ -644,6 +651,7 @@
     $("#app").hidden = false;
     pruneCopies();
     syncPrefs();
+    wakeStock();
     const cached = LS.get("universe", null)?.rows || [];
     state.universe = cached;
     state.priceAt = LS.get("universe", null)?.at || "";
@@ -3115,7 +3123,7 @@
     prelimOf(code);                              // 기업 데이터와 함께 받기 시작한다
     let co = state.cache.get(code);
     if (!co) {
-      try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}</div>`; return; }
+      try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}${e.ask ? `<br><a href="https://docs.google.com/spreadsheets/d/${e.ask}/edit${state.user?.email ? "?authuser=" + encodeURIComponent(state.user.email) : ""}" target="_blank" rel="noopener">접근 요청하기</a>` : ""}</div>`; return; }
       if (!co) { view.innerHTML = `<div class="loading">아직 수집되지 않은 종목입니다. 다음 새벽 배치 후 다시 확인해 주세요.</div>`; return; }
       state.cache.set(code, co);
     }

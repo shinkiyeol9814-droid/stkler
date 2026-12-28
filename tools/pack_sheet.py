@@ -11,8 +11,9 @@ seg          : biz 탭에서 최신 보고서의 부문별 매출이 빈 종목 
 bl           : 수주잔고가 단위를 잘못 읽었을 만한 종목(보고서 사이 100배 넘게 뛰거나 저장된 원문 표의 단위 표시가 다르다)을 센다. 읽기만
 outlier      : 이상값 규칙을 돌려 항목별 건수와 보기를 찍는다(시트에 쓰지 않음, 규칙을 고칠 때)
 size         : 탭별 글자 수(구글시트는 칸 수와 별개로 내용이 너무 커지면 저장을 거부한다) + biz_doc의 보고서별 크기. 읽기만
-size  파일   : 위와 같고, 시트별 합계를 {"db": 본 시트, "doc": Stkler_DOC(못 열면 null)}로 파일에도 적는다(nightly.yml이 배치 끝에 부른다)
-movedoc      : 본 시트의 biz_doc 탭을 Stkler_DOC로 복사 → 다시 읽어 줄마다 대조 → 모두 같을 때만 본 시트의 탭을 지운다
+size  파일   : 위와 같고, 시트별 합계를 {"db": 본 시트, "stock": Stkler_STOCK, "doc": Stkler_DOC(못 열면 null)}로 파일에도 적는다(nightly.yml이 배치 끝에 부른다)
+move  탭,탭  : 본 시트의 탭을 store.AWAY가 가리키는 시트로 복사 → 다시 읽어 줄마다 대조. 옛 탭은 지우지 않는다. 비우면 Stkler_STOCK의 다섯 탭
+dropold 탭,탭: 옮긴 뒤 본 시트에 남은 옛 탭 지우기 — 새 탭에 모든 종목이 같거나 더 나중 값으로 있을 때만(구글시트 '버전 기록'에서 되살릴 수 있다)
 screen       : 스크리너 지표마다 채워진 종목 수와 값 분포(최소·5%·중앙·95%·최대) — 집계만 찍는다. 읽기만
 """
 import json
@@ -22,7 +23,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from stkler.store import PACK_HDR, PACKED, SCHEMA, SheetStore, _cell, _col, pack, unpack  # noqa: E402
+from stkler.store import AWAY, PACK_HDR, PACKED, SCHEMA, SheetStore, _cell, _col, pack, sheet_id, unpack  # noqa: E402
 
 PAUSE = 1.1        # 분당 60회 한도
 RAW = "UNFORMATTED_VALUE"
@@ -180,66 +181,75 @@ def do_util(st):
 
 
 
-def do_movedoc(st):
-    from concurrent.futures import ThreadPoolExecutor
-    from stkler.store import _doc_id
-    old = next((w for w in st.sh.worksheets() if w.title == "biz_doc"), None)
-    if old is None:
-        sys.exit("본 시트에 biz_doc 탭이 없음 — 이미 옮김")
-    hdr = SCHEMA["biz_doc"]
+STEP = {"biz_doc": 40, "biz": 200, "company": 300, "flow_s": 400, "own": 400, "fin_q": 300}      # 한 번에 읽는 줄 수(JSON이 큰 탭)
 
-    def rng(w, i):
-        r = [[str(v) for v in x] + [""] * (len(hdr) - len(x)) for x in w.get(f"A{i}:{_col(len(hdr))}{min(i + 39, w.row_count)}", value_render_option=RAW)]
+
+def load(w, hdr):
+    """탭 전체를 원래 값 그대로(글자·숫자 구분까지). 짧은 줄은 빈칸으로 채우고 빈 줄은 뺀다."""
+    from concurrent.futures import ThreadPoolExecutor
+    step = STEP.get(w.title, 400)
+
+    def rng(i):
+        r = [list(x) + [""] * (len(hdr) - len(x)) for x in w.get(f"A{i}:{_col(len(hdr))}{min(i + step - 1, w.row_count)}", value_render_option=RAW)]
         time.sleep(PAUSE * 3)
         return r
 
-    def load(w):
-        with ThreadPoolExecutor(3) as ex:
-            return [r for part in ex.map(lambda i: rng(w, i), range(1, w.row_count + 1, 40)) for r in part if any(r)]
+    with ThreadPoolExecutor(3) as ex:
+        return [r for part in ex.map(rng, range(1, w.row_count + 1, step)) for r in part if any(v != "" for v in r)]
 
-    rows = load(old)
+
+def old_tab(st, tab):
+    assert tab in AWAY, tab
+    return next((w for w in st.sh.worksheets() if w.title == tab), None)
+
+
+def do_move(st, tab):
+    old, hdr = old_tab(st, tab), SCHEMA[tab]
+    if old is None:
+        print(f"{tab}: 본 시트에 없음 — 이미 옮김")
+        return
+    rows = load(old, hdr)
     if rows[0] != hdr:
-        sys.exit(f"머리 줄이 다름 {rows[0]}")
-    data = [[r[0].zfill(6), *r[1:]] for r in rows[1:]]
-    if len({r[0] for r in data}) != len(data):
-        sys.exit("같은 종목이 두 줄 — 중단")
-    print(f"읽음 {len(data):,}줄 · {sum(len(v) for r in data for v in r):,}자", flush=True)
-    new = st.ws("biz_doc")
-    if new.spreadsheet_id != _doc_id():
-        sys.exit("새 탭이 Stkler_DOC에 있지 않음 — 중단")
-    got = load(new)
-    if got == [hdr]:
-        st._write(new, hdr, data, 40)
-        got = load(new)
-    if got != [hdr, *data]:
-        sys.exit(f"대조 실패(옛 {len(data)}줄 · 새 {len(got) - 1}줄) — 옛 탭은 그대로 둠")
-    print(f"대조 일치 {len(got) - 1:,}줄", flush=True)
-    # 꽉 찬 시트는 탭 삭제도 거부한다(2026-12-26) → 되는 것부터: 값 비우기(조금씩) → 줄 지우기 → 탭 지우기
-    n = old.row_count
-    ways = [("값 비우기 1줄", lambda: old.batch_clear([f"D{n}:K{n}"])), ("값 비우기 전체", lambda: old.batch_clear([f"A2:K{n}"])),
-            ("줄 지우기", lambda: old.delete_rows(max(2, n - 100), n)), ("탭 지우기", lambda: st.sh.del_worksheet(old))]
-    done = False
-    for k in range(3):
-        for nm, f in ways:
-            try:
-                f()
-                print(f"  {nm}: 됨", flush=True)
-                done = nm == "탭 지우기"
-            except Exception as e:
-                print(f"  {nm}: {type(e).__name__} {str(e)[:120]}", flush=True)
-        if done:
-            print("본 시트의 biz_doc 탭 삭제", flush=True)
-            return
-        time.sleep(15)
-    sys.exit("본 시트에서 지우지 못함")
+        sys.exit(f"{tab}: 머리 줄이 다름 {rows[0]}")
+    if len({str(r[0]).zfill(6) for r in rows[1:]}) != len(rows) - 1:
+        sys.exit(f"{tab}: 같은 종목이 두 줄 — 중단")
+    print(f"{tab}: 읽음 {len(rows) - 1:,}줄 · {sum(len(str(v)) for r in rows for v in r) / 1e6:.1f}백만 자", flush=True)
+    new = st.ws(tab)
+    if new.spreadsheet_id != sheet_id(AWAY[tab]):
+        sys.exit(f"{tab}: 새 탭이 Stkler_{AWAY[tab]}에 있지 않음 — 중단")
+    got = load(new, hdr)
+    if got == [hdr]:                          # 비어 있을 때만 쓴다 — 이미 배치가 쓴 값을 옛 값으로 덮지 않게
+        st._write(new, hdr, rows[1:], 400)
+        got = load(new, hdr)
+    if got != rows:
+        sys.exit(f"{tab}: 대조 실패(옛 {len(rows) - 1}줄 · 새 {len(got) - 1}줄) — 옛 탭은 그대로 둠")
+    print(f"{tab}: 대조 일치 {len(got) - 1:,}줄", flush=True)
+
+
+def do_dropold(st, tab):
+    """옮긴 뒤 본 시트에 남은 옛 탭을 지운다. 새 탭에 모든 종목이 있고, 줄마다 값이 같거나 더 나중에 쓴 것일 때만."""
+    old, hdr = old_tab(st, tab), SCHEMA[tab]
+    if old is None:
+        print(f"{tab}: 본 시트에 없음 — 이미 지움")
+        return
+    if st.ws(tab).spreadsheet_id != sheet_id(AWAY[tab]):
+        sys.exit(f"{tab}: 새 탭이 Stkler_{AWAY[tab]}에 있지 않음 — 중단")
+    a, b = ({str(r[0]).zfill(6): r for r in load(w, hdr)[1:]} for w in (old, st.ws(tab)))
+    at = hdr.index("updated")
+    same = sum(b.get(c) == r for c, r in a.items())
+    bad = [c for c, r in a.items() if c not in b or (b[c] != r and str(b[c][at]) < str(r[at]))]
+    print(f"{tab}: 옛 {len(a):,}줄 · 새 {len(b):,}줄 · 같음 {same:,} · 새 탭이 더 나중 {len(a) - same - len(bad):,} · 문제 {len(bad)}", flush=True)
+    if bad or not a:
+        sys.exit(f"{tab}: 새 탭에 없거나 더 옛 줄이 있음 — 지우지 않음")
+    st.sh.del_worksheet(old)
+    print(f"{tab}: 본 시트에서 지움", flush=True)
 
 
 def do_size(st, path=""):
     from concurrent.futures import ThreadPoolExecutor
-    big = {"biz_doc": 40, "biz": 200, "company": 300, "flow_s": 400, "own": 400, "fin_q": 300}
 
     def one(w):
-        step, n, rows, per = big.get(w.title, 400 if w.title.endswith("_c") else 8000), 0, 0, []
+        step, n, rows, per = STEP.get(w.title, 400 if w.title.endswith("_c") else 8000), 0, 0, []
         for i in range(1, w.row_count + 1, step):
             for r in w.get(f"A{i}:{_col(w.col_count)}{min(i + step - 1, w.row_count)}", value_render_option=RAW):
                 n += sum(len(str(v)) for v in r)
@@ -255,17 +265,16 @@ def do_size(st, path=""):
         return w.title, n, rows, per
 
     with ThreadPoolExecutor(3) as ex:
-        tabs = st.sh.worksheets()
-        res = list(ex.map(one, [*tabs, *(st.doc.worksheets() if st.doc else [])]))
-    chars = {"db": sum(x[1] for x in res[:len(tabs)]),      # 한도는 시트마다 따로다
-             "doc": sum(x[1] for x in res[len(tabs):]) if st.doc else None}
+        parts = {nm: sh and list(ex.map(one, sh.worksheets())) for nm, sh in (("db", st.sh), ("stock", st.away["STOCK"]), ("doc", st.away["DOC"]))}
+    chars = {nm: sum(x[1] for x in v) if v else None for nm, v in parts.items()}      # 한도는 시트마다 따로다
+    res = [x for v in parts.values() for x in v or []]
     for t, n, rows, per in sorted(res, key=lambda x: -x[1]):
         print(f"  {t:16}{n / 1e6:>8.1f}백만 자 {rows:>8,}줄")
         for k in range(4):
             v = [z[k] for z in per if len(z) > k]
             if v:
                 print(f"      {k + 1}번째 보고서 {len(v):,}건 · {sum(v) / 1e6:.1f}백만 자 · 평균 {sum(v) // len(v):,}")
-    print("  합계 " + " · ".join(f"{nm} {'못 잼' if v is None else f'{v / 1e6:.1f}백만 자'}" for nm, v in (("Stkler_DB", chars["db"]), ("Stkler_DOC", chars["doc"]))))
+    print("  합계 " + " · ".join(f"{nm} {'못 잼' if v is None else f'{v / 1e6:.1f}백만 자'}" for nm, v in ((f"Stkler_{k.upper()}", v) for k, v in chars.items())))
     if path:
         Path(path).write_text(json.dumps(chars), encoding="utf-8")
 
@@ -339,15 +348,15 @@ def main():
     mode, arg = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
     st = SheetStore()
     if mode == "probe":
-        w = st._ws["company"]
         for gap in map(int, arg.split(",")):
             time.sleep(gap)
-            res = []
-            for i in (40, 41):
-                t = time.time()
-                w.get(f"A{i}:C{i}", value_render_option=RAW)
-                res.append(f"{time.time() - t:.2f}s")
-            print(f"{gap}초 쉰 뒤 첫 읽기 {res[0]} · 바로 다음 {res[1]}", flush=True)
+            for nm, tab in (("Stkler_DB", "universe"), ("Stkler_STOCK", "company"), ("Stkler_DOC", "biz_doc")):
+                res = []
+                for i in (40, 41):
+                    t = time.time()
+                    st._ws[tab].get(f"A{i}:C{i}", value_render_option=RAW)
+                    res.append(f"{time.time() - t:.2f}s")
+                print(f"{gap}초 쉰 뒤 {nm} 첫 읽기 {res[0]} · 바로 다음 {res[1]}", flush=True)
         return
     if mode == "check":
         do_check(st)
@@ -355,8 +364,9 @@ def main():
     if mode == "outlier":
         do_outlier(st)
         return
-    if mode == "movedoc":
-        do_movedoc(st)
+    if mode in ("move", "dropold"):
+        for t in (arg.split(",") if arg else [t for t, k in AWAY.items() if k == "STOCK"]):
+            (do_move if mode == "move" else do_dropold)(st, t.strip())
         return
     if mode == "size":
         do_size(st, arg)
@@ -388,7 +398,7 @@ def main():
     elif mode != "list":
         sys.exit("list | pack | drop | probe")
     tot = 0
-    for w in st.sh.worksheets():
+    for w in [w for sh in (st.sh, *st.away.values()) if sh for w in sh.worksheets()]:
         n = w.row_count * w.col_count
         tot += n
         base = w.title[:-2] if w.title.endswith("_c") else w.title

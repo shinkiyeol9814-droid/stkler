@@ -221,12 +221,15 @@ def _retry_client():
     return RetryClient
 
 
-AWAY = {"biz_doc"}      # 본 시트가 아니라 Stkler_DOC에 두는 탭 — 구글시트는 내용이 약 2억 자를 넘으면 모든 저장을 거부한다(2026-12-26)
+# 본 시트(Stkler_DB)가 아니라 다른 시트에 두는 탭 → 그 시트의 이름. docs/app.js의 AWAY와 같아야 한다.
+# 구글시트는 한 파일의 내용이 약 2억 자를 넘으면 모든 저장을 거부하고(2026-12-26), 클수록 잠에서 깨는 데 오래 걸린다(2026-12-28 1.45억 자 5~6초, 0.66억 자 1.3초).
+AWAY = {"biz_doc": "DOC", "company": "STOCK", "biz": "STOCK", "flow_s": "STOCK", "own": "STOCK", "fin_q": "STOCK"}
 
 
-def _doc_id():
+def sheet_id(key):
+    """docs/config.js의 {key}_SHEET_ID — 화면과 배치가 같은 값을 쓴다."""
     js = (Path(__file__).resolve().parent.parent / "docs" / "config.js").read_text(encoding="utf-8")
-    return re.search(r'DOC_SHEET_ID: "([\w-]+)"', js).group(1)
+    return re.search(rf'\b{key}_SHEET_ID: "([\w-]+)"', js).group(1)
 
 
 class SheetStore:
@@ -240,14 +243,16 @@ class SheetStore:
         info = json.loads(_env("GCP_SA_JSON"))
         self.gc = gspread.service_account_from_dict(info, http_client=_retry_client())
         self.sh = self.gc.open_by_key(_env("SHEET_ID"))
-        self._ws = {w.title: w for w in self.sh.worksheets()}
-        try:                                 # 원문은 다른 시트에 — 못 열어도 그 단계만 실패하게
-            self.doc = self.gc.open_by_key(_doc_id())
-            self._ws.pop("biz_doc", None)
-            self._ws.update({w.title: w for w in self.doc.worksheets() if w.title in AWAY})
-        except Exception as e:
-            self.doc = None
-            print(f"!! 원문 시트(Stkler_DOC)를 못 엶: {type(e).__name__}", flush=True)
+        self._ws = {w.title: w for w in self.sh.worksheets() if w.title not in AWAY}
+        self.away = {}                       # {"DOC": 시트, "STOCK": 시트} — 못 열면 None이고, 그 탭을 쓰는 단계만 실패한다
+        for key in dict.fromkeys(AWAY.values()):
+            try:
+                sh = self.gc.open_by_key(sheet_id(key))
+                self._ws.update({w.title: w for w in sh.worksheets() if AWAY.get(w.title) == key})
+                self.away[key] = sh
+            except Exception as e:
+                self.away[key] = None
+                print(f"!! Stkler_{key} 시트를 못 엶: {type(e).__name__}", flush=True)
         self._hdr_ok = set()
 
     def packed(self, tab):
@@ -257,9 +262,10 @@ class SheetStore:
     def ws(self, tab):
         if tab not in self._ws:
             hdr = PACK_HDR if tab.endswith("_c") else SCHEMA[tab]
-            if tab in AWAY and not self.doc:
-                raise RuntimeError("원문 시트(Stkler_DOC)를 못 엶")      # 본 시트에 만들지 않는다
-            w = (self.doc if tab in AWAY else self.sh).add_worksheet(title=tab, rows=2, cols=len(hdr))
+            sh = self.away[AWAY[tab]] if tab in AWAY else self.sh
+            if sh is None:
+                raise RuntimeError(f"Stkler_{AWAY[tab]} 시트를 못 엶")      # 본 시트에 만들지 않는다
+            w = sh.add_worksheet(title=tab, rows=2, cols=len(hdr))
             w.update([hdr], "A1")
             self._ws[tab] = w
             self._hdr_ok.add(tab)

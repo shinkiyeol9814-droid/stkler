@@ -80,7 +80,7 @@ def check_log(lines, day):
     # 시트 글자 수(nightly의 'Sheet size' 단계). 한도는 시트마다 따로다. 못 잰 것은 적기만 한다 — 재기 실패는 배치 실패가 아니다
     tot = next((ln for ln in lines if re.match(r"\s*합계 Stkler_DB ", ln)), "")
     size = {nm: float(v) for nm, v in re.findall(r"(Stkler_\w+) ([\d.]+)백만 자", tot)}
-    out.append("글자 수: " + " · ".join(f"{nm} {size[nm] / 100:.2f}억 자" if nm in size else f"{nm} 못 잼" for nm in ("Stkler_DB", "Stkler_DOC")) + f" (알림 기준 {CHARS / 100:.1f}억 자)")
+    out.append("글자 수: " + " · ".join(f"{nm} {size[nm] / 100:.2f}억 자" if nm in size else f"{nm} 못 잼" for nm in ("Stkler_DB", "Stkler_STOCK", "Stkler_DOC")) + f" (알림 기준 {CHARS / 100:.1f}억 자)")
     for nm, v in size.items():
         if v > CHARS:
             bad.append(f"시트 글자 수: {nm} {v / 100:.2f}억 자 — 약 2억 자를 넘으면 모든 저장이 거부됨. 큰 탭을 줄이거나 다른 시트로 옮겨야 함")
