@@ -167,7 +167,7 @@
       // 동의 화면에서 'Google Sheets' 항목을 체크하지 않으면 토큰에 권한이 없어 403이 난다 — 시트 공유와는 별개
       const body = await r.text().catch(() => "");
       if (/insufficient.*scope|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(body)) { state.needConsent = true; throw new AuthError(SCOPE_MSG); }
-      if (away) throw Object.assign(new Error(`${away === "DOC" ? "원문" : "종목 데이터"} 시트(Stkler_${away})를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.`), { ask: id });
+      if (away) throw Object.assign(new Error(`${away === "DOC" ? "원문" : "종목 데이터"} 시트(Stkler_${away})를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.`), { ask: true });
       throw new AuthError("이 계정은 아직 접근 권한이 없습니다.", true);
     }
     if (!r.ok) throw Object.assign(new Error(`시트 읽기 실패 (${r.status})`), { status: r.status });
@@ -595,15 +595,18 @@
     return tokenClient;
   }
 
+  /** 접근 요청 주소 — 시트 셋이 든 드라이브 폴더. 폴더 하나를 승인하면 셋 다 열린다. */
+  // authuser가 없으면 브라우저의 기본 구글 계정으로 열린다 — 그 계정이 소유자면 요청 화면 대신 폴더가 그냥 열린다.
+  const askUrl = (email) => `https://drive.google.com/drive/folders/${CFG.FOLDER_ID}${email ? "?authuser=" + encodeURIComponent(email) : ""}`;
+
   function showLogin(msg, noAccess = false, email = "") {
     $("#app").hidden = true;
     $("#login").hidden = false;
     const e = $("#login-err");
     e.hidden = !msg; e.textContent = msg || "";
-    // 권한 없음: 구글시트 기본 '액세스 요청' 화면으로 보낸다(관리자에게 승인 메일이 간다).
-    // authuser가 없으면 브라우저의 기본 구글 계정으로 열린다 — 그 계정이 시트 소유자면 요청 화면 대신 시트가 그냥 열린다.
+    // 권한 없음: 구글 드라이브의 기본 '액세스 요청' 화면으로 보낸다(관리자에게 승인 메일이 간다).
     $("#login-req").hidden = !noAccess;
-    $("#req-link").href = `https://docs.google.com/spreadsheets/d/${CFG.SHEET_ID}/edit${email ? "?authuser=" + encodeURIComponent(email) : ""}`;
+    $("#req-link").href = askUrl(email);
     $("#switch-btn").onclick = () => { const tc = ensureTokenClient(); if (tc) tc.requestAccessToken({ prompt: "select_account" }); };
     if (!CFG.GOOGLE_CLIENT_ID || !CFG.SHEET_ID) { e.hidden = false; e.textContent = "config.js에 GOOGLE_CLIENT_ID와 SHEET_ID를 넣어 주세요."; return; }
     const box = $("#gsi-btn");
@@ -3123,7 +3126,7 @@
     prelimOf(code);                              // 기업 데이터와 함께 받기 시작한다
     let co = state.cache.get(code);
     if (!co) {
-      try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}${e.ask ? `<br><a href="https://docs.google.com/spreadsheets/d/${e.ask}/edit${state.user?.email ? "?authuser=" + encodeURIComponent(state.user.email) : ""}" target="_blank" rel="noopener">접근 요청하기</a>` : ""}</div>`; return; }
+      try { co = await api("company", { code }); } catch (e) { if (e instanceof AuthError) return logout(e.message, e.noAccess); view.innerHTML = `<div class="loading err">${esc(e.message)}${e.ask ? `<br><a href="${askUrl(state.user?.email)}" target="_blank" rel="noopener">접근 요청하기</a>` : ""}</div>`; return; }
       if (!co) { view.innerHTML = `<div class="loading">아직 수집되지 않은 종목입니다. 다음 새벽 배치 후 다시 확인해 주세요.</div>`; return; }
       state.cache.set(code, co);
     }
