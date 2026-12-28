@@ -16,7 +16,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 
 - 사이트: https://shinkiyeol9814-droid.github.io/stkler/
 - 리포: `shinkiyeol9814-droid/stkler` (**공개**)
-- 데이터: 비공개 구글시트 `Stkler_DB` (ID는 `docs/config.js` — 공개돼도 되는 값. 접근은 시트 공유가 막는다). '사업의 내용' 원문(`biz_doc`)만 `Stkler_DOC`에 따로 둔다
+- 데이터: 비공개 구글시트 `Stkler_DB` (ID는 `docs/config.js` — 공개돼도 되는 값. 접근은 시트 공유가 막는다). 종목별 큰 탭 다섯(`company`·`biz`·`flow_s`·`own`·`fin_q`)은 `Stkler_STOCK`, '사업의 내용' 원문(`biz_doc`)은 `Stkler_DOC`에 둔다(2026-12-28 — 아래 '시트 나누기')
 - 자매 프로젝트: `D:\Claude\kosdaq-surge` (거래대금 급증·투신·종합 수급). 나중에 합칠 수 있게 Python 3.12·requests,
   GitHub Actions + Pages 구조를 맞췄다. 그 화면은 이 앱 안에 iframe으로 들어온다(아래 '수급·급증').
 
@@ -113,7 +113,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 - **접근 = 데이터 시트의 공유 목록.** 프런트는 로그인한 사용자의 `spreadsheets.readonly` 토큰으로 시트를 읽고,
   공유받지 않은 계정은 구글이 403을 낸다. 앱은 이를 `AuthError(noAccess)`로 받아 **접근 요청하기**(시트 URL을 열어
   구글 기본 '액세스 요청') 단추와 **다른 계정으로 로그인**을 보여 준다. 관리자는 요청 메일에서 뷰어로 공유만 하면 된다.
-  새 사람에게는 **`Stkler_DOC`도 함께** 뷰어로 공유한다(안 하면 '사업의 내용'이 원문 대신 예전처럼 개요와 표만 보인다).
+  새 사람에게는 **`Stkler_STOCK`과 `Stkler_DOC`도 함께** 뷰어로 공유한다(STOCK을 빼면 종목 화면이 안 열리고 접근 요청 안내가 나온다. DOC를 빼면 '사업의 내용'이 원문 대신 개요와 표만 보인다).
 - OAuth 앱은 **게시(프로덕션)** 상태. 테스트 사용자 등록이 필요 없다. 구글 심사를 받지 않아 첫 로그인에 '확인되지 않은 앱'
   경고가 뜨고, 사용자 한도는 **평생 100명**(재설정 불가). 민감 범위(spreadsheets.readonly)라 심사 없이 한도가 풀리지 않는다.
   게시에는 홈페이지·개인정보처리방침 URL이 필요해 `docs/privacy.html`을 둔다.
@@ -212,9 +212,13 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - `company` 탭: 종목당 한 행 `(code, updated, json)`. 표는 `{k:[열...], d:[[...]]}` 꼴. **셀 한도 50,000자** —
   넘치면 사업 설명과 컨센서스 이력부터 줄인다(`MAX_CELL`).
 - **⚠️ 글자 수 한도:** 칸 수와 별개로 시트 내용이 약 2억 자를 넘으면 구글이 **모든 저장을 거부한다**("This document is too large to continue editing").
-  2026-12-26 새벽 원문(`biz_doc` 6,300만 자)을 본 시트에 쌓다가 dart_own 뒤 모든 단계가 실패했다 → `biz_doc`를 Stkler_DOC로 옮겼다(`store.AWAY`, 화면은 `sheets()`가 탭 이름으로 가른다).
+  2026-12-26 새벽 원문(`biz_doc` 6,300만 자)을 본 시트에 쌓다가 dart_own 뒤 모든 단계가 실패했다 → `biz_doc`를 Stkler_DOC로 옮겼다.
   옮긴 뒤 본 시트 약 1.4억 자. 큰 글을 담는 탭을 더하기 전에 `sheet.yml` mode=size로 잴 것.
-  2026-12-28부터 새벽 배치가 끝에 두 시트의 글자 수를 재서 `docs/status.json`의 `last_full.chars`에 남긴다. 아침 점검이 1.7억 자를 넘으면 알린다(아래 '확인할 곳').
+  2026-12-28부터 새벽 배치가 끝에 시트마다 글자 수를 재서 `docs/status.json`의 `last_full.chars`에 남긴다. 아침 점검이 1.7억 자를 넘으면 알린다(아래 '확인할 곳').
+- **시트 나누기(2026-12-28):** 탭 → 파일은 `store.AWAY`(배치)와 app.js `AWAY`(화면) 두 곳에 적고 **둘이 같아야 한다**. ID는 `docs/config.js` 한 곳. 코드는 예전처럼 탭 이름만 쓰면 된다(`st.read`, `sheets()`가 알아서 가른다).
+  나눈 까닭은 용량과 속도다 — 파일이 클수록 잠에서 깨는 데 오래 걸린다(나누기 전 4분 쉰 뒤 첫 읽기 Stkler_DB 1.45억 자 5~6초, Stkler_DOC 0.66억 자 1.3초).
+  잠드는 것은 파일마다 따로라 화면이 `warm`·`warm:STOCK`·`warm:DOC`로 따로 적고, 앱을 열 때와 1분마다 `wakeStock()`이 Stkler_STOCK도 깨워 둔다.
+  시트를 못 열면 배치는 그 탭을 쓰는 단계만 실패한다. **본 시트에 같은 이름의 탭을 새로 만들지 않는다.** 탭을 더 옮길 땐 `sheet.yml` mode=move(복사·대조) → 화면·배치 배포 → mode=dropold(새 탭이 온전할 때만 옛 탭 삭제).
 - 시트 전체 한도 1,000만 셀이지만 **칸 수가 많으면 구글이 파일을 여는 데 오래 걸린다** — 620만 칸일 때 몇 분 쉰 뒤 첫 읽기 11~14초.
   그래서 2026-12-15에 `price_m`·`dart_q`·`dart_y`(여기까지 132만 칸)와 `naver_fin`을 종목당 한 줄로 묶어 84만 칸으로 줄였다 — 132만 칸일 때 40분·7분 쉰 뒤 첫 읽기 4.6초·3.7초, 84만 칸일 때 4.4초·4.5초로 같았다 — 칸을 더 줄여도 이득이 없다(누가 앱을 열어 두면 깨어 있어 0.5초로 나오니 잴 때 30분 넘게 쉴 것)(`store.PACKED`, 실제 탭 이름 `{탭}_c`,
   열 code·json). 코드는 예전처럼 `st.read("price_m")`로 dict 목록을 주고받는다. append는 줄을 덧붙이고, 12,000줄을 넘으면 다시 모은다.
@@ -470,8 +474,8 @@ python -m http.server 8000 --directory docs                                    #
   `!! 단계 실패:`가 있으면 그 단계만 실패한 것(다음 단계는 돌았다).
 - `docs/status.json`: `last_run`·`summary`는 마지막 nightly 실행(일부만 돌린 수동 실행 포함), `last_full`은 전 단계·전 종목 배치의
   시작·끝·실행 번호·실패 단계. 새벽 배치가 돌았는지는 `last_full`로 본다(2026-12-16·23: 아침 수동 실행이 `last_run`을 덮어 '빠짐'으로 잘못 봤다).
-  `last_full.chars`는 그 배치 끝에 잰 글자 수 `{"db": Stkler_DB, "doc": Stkler_DOC}`(정수, nightly의 'Sheet size' 단계 → `pack_sheet.py size`). 한도는 시트마다 따로라 합치지 말 것.
-  `chars`가 null이면 그 배치에서 못 잰 것, `doc`만 null이면 Stkler_DOC를 못 연 것 — 앞날 값을 이어 쓰지 않는다. 재기가 실패해도 배치는 실패로 치지 않는다.
+  `last_full.chars`는 그 배치 끝에 잰 글자 수 `{"db": Stkler_DB, "stock": Stkler_STOCK, "doc": Stkler_DOC}`(정수, nightly의 'Sheet size' 단계 → `pack_sheet.py size`). 한도는 시트마다 따로라 합치지 말 것.
+  `chars`가 null이면 그 배치에서 못 잰 것, `stock`·`doc`만 null이면 그 시트를 못 연 것 — 앞날 값을 이어 쓰지 않는다. 재기가 실패해도 배치는 실패로 치지 않는다.
 - `python tools/check_night.py [--sheet] [--date YYYY-MM-DD]`: 새벽 배치 점검(읽기만, gh 로그인 필요). 단계 누락·실패·종목 수 부족·수출 호출 실패·낮 갱신·사이트를 보고 '판정'을 찍는다.
   사용자 PC의 Claude 예약 작업 `stkler-batch-check`가 매일 아침 부른다. 단계를 더하면 `STEPS`도 고칠 것.
 - GCP 콘솔(프로젝트 `stkbutler`) → Google 인증 플랫폼: 게시 상태·사용자 수(100명 한도).
