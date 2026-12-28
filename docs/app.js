@@ -17,8 +17,8 @@
   const KEEP_LOGIN = 30 * 86400000;      // 마지막으로 토큰을 받은 뒤 이만큼은 로그인 상태로 둔다
 
   const TABS = [
-    ["summary", "요약"], ["business", "사업정보"], ["finance", "재무정보"], ["fundamental", "펀더멘탈"],
-    ["valuation", "밸류에이션"], ["return", "주주환원"], ["stock", "주식정보"], ["consensus", "컨센서스"],
+    ["summary", "요약"], ["stock", "주식정보"], ["business", "사업정보"], ["finance", "재무정보"], ["fundamental", "펀더멘탈"],
+    ["valuation", "밸류에이션"], ["return", "주주환원"], ["consensus", "컨센서스"],
   ];
   // 탭 안의 하위 탭 — 주소 #/{코드}/{탭}/{하위}
   const SUBS = {
