@@ -8,7 +8,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  const SYNC = { watch: "watch", wish: "wish", "scr:saved": "saved" };      // 계정별로 저장하는 값(이 브라우저 키 → 서버 이름). 아래 '계정별 저장'
+  const SYNC = { watch: "watch", wish: "wish", "scr:saved": "saved", "wn:read": "read" };      // 계정별로 저장하는 값(이 브라우저 키 → 서버 이름). 아래 '계정별 저장'
   const LS = {
     get: (k, d) => { try { return JSON.parse(localStorage.getItem("stk:" + k)) ?? d; } catch { return d; } },
     set: (k, v) => { localStorage.setItem("stk:" + k, JSON.stringify(v)); if (Object.hasOwn(SYNC, k)) pushSoon(); },
@@ -376,6 +376,12 @@
     }
     return out;
   }
+  /** 읽음 표시 {코드: {id: 날짜}} — 같은 종목을 두 기기에서 읽었으면 id마다 합친다 */
+  function mergeRead(base, mine, theirs) {
+    const out = merge3(base, mine, theirs);
+    for (const c of Object.keys(out)) if (mine?.[c] && theirs?.[c]) out[c] = merge3(base?.[c], mine[c], theirs[c]);
+    return out;
+  }
   async function syncPrefs() {
     if (!CFG.PRICE_URL || CFG.API_URL === "local" || !tokenOk()) return;
     if (syncBusy) { syncAgain = true; return; }
@@ -390,17 +396,19 @@
       const base = !old || other ? {} : old.base;
       const theirs = !other && old && got.t < old.t ? old.base : got.d || {};           // 서버 사본이 늦게 퍼져 옛 값이 온 것 — 마지막으로 맞춘 값을 쓴다
       const next = {};
-      let changed = false;
+      let changed = false, readNew = false;
       for (const [k, name] of Object.entries(SYNC)) {
+        if (name === "read" && !(got.v >= 3)) continue;       // 읽음 표시를 모르는 옛 worker — 이 브라우저에만 둔다
         const mine = other ? undefined : LS.get(k, undefined);
-        next[name] = merge3(base[name], mine, theirs[name] ?? (name === "watch" ? [] : {}));
+        next[name] = name === "read" ? mergeRead(base.read, mine, theirs.read ?? base.read ?? {}) : merge3(base[name], mine, theirs[name] ?? (name === "watch" ? [] : {}));
         if (!same(LS.get(k, name === "watch" ? [] : {}), next[name])) {
           localStorage.setItem("stk:" + k, JSON.stringify(next[name]));
-          changed = true;
+          if (name === "read") readNew = true; else changed = true;
         }
       }
       LS.set("sync", { who: got.who, t: Math.max(got.t || 0, other ? 0 : old?.t || 0), base: theirs });
       if (changed) prefsChanged();
+      if (readNew) window.dispatchEvent(new Event("stk:read"));       // 새 소식 카드와 메뉴의 개수만 다시
       if (!Object.keys(next).every((n) => same(next[n], theirs[n] ?? (n === "watch" ? [] : {})))) {
         const p = await fetch(`${CFG.PRICE_URL}/prefs`, { method: "PUT", headers, body: JSON.stringify(next), signal: AbortSignal.timeout(10000) });
         if (!p.ok || state.token !== token) return;
@@ -653,6 +661,7 @@
       const t = CFG.API_URL === "local" ? null : sheets("universe!I2", true).catch(() => null);
       const got = (await api("universe")) || [];
       at = String((await t)?.[0]?.[0] || "");
+      state.priceSure = got.length > 0;                       // 저장해 둔 옛 시세가 아니라 방금 받은 값
       const drawn = cached.length || !needsList;
       if (drawn && got.length) setUniverse(got, at);          // 이미 그린 화면은 시세만 바꾼다
       else { state.universe = got; state.priceAt = at; LS.set("universe", { t: Date.now(), rows: got, at }); route(); }
@@ -3210,7 +3219,7 @@
     draw();
   }
 
-  // ---- 관심기업 새 소식 — 이미 모으는 탭(공시·잠정실적·리포트·목표주가)을 관심기업으로 걸러 한 줄로 세운다. 읽음 표시는 이 브라우저에만(stk:wn:seen).
+  // ---- 관심기업 새 소식 — 이미 모으는 탭(공시·잠정실적·리포트·목표주가)을 관심기업으로 걸러 한 줄로 세운다. 읽음 표시(stk:wn:read)는 계정별로 저장한다.
   const reportUrl = (r) => `https://m.stock.naver.com/research/${r.kind === "산업" ? "industry" : "company"}/${r.id}`;
   const NEWS_DAYS = 30, NEWS_FRESH = 3;          // 목록에 두는 날수 / 처음 보는 종목은 최근 며칠만 '새 소식'으로 친다
   const NEWS_MAJOR = new Set(["실적", "주주가치", "계약·투자", "자본구조", "투자위험"]);      // insight.js IMPORTANT와 같다
@@ -3265,18 +3274,37 @@
     items.sort((a, b) => (a.d !== b.d ? (a.d < b.d ? 1 : -1) : a.id < b.id ? 1 : -1));
     return { items: [...wishHits(), ...items], failed };
   }
-  /** 안 읽은 소식에 fresh를 단다. 읽은 표시는 {코드: [id…]} — 목록에서 빠진 것은 버린다. 처음 보는 종목은 최근 며칠 것만 새 소식 */
+  /** 안 읽은 소식에 fresh를 단다. 읽은 표시는 wn:read {코드: {_: 이 날보다 앞은 읽은 것, id: 소식 날짜}} — 처음 보는 종목은 최근 며칠 것만 새 소식.
+   *  기기끼리 합치는 값이라 목록에 있는지가 아니라 날짜로 정리한다(덜 받은 기기가 다른 기기의 표시를 지우지 않게). 키 순서도 바꾸지 말 것(값이 같은지 글자로 견준다). */
+  const newsFrom = () => ymdOf(Date.now() + 9 * 3600000 - NEWS_FRESH * 86400000);
   function markFresh(items, tidy) {
-    const seen = LS.get("wn:seen", {}), next = {}, edge = ymdOf(Date.now() + 9 * 3600000 - NEWS_FRESH * 86400000);
-    for (const c of LS.get("watch", [])) next[c] = seen[c] ? seen[c].filter((id) => items.some((x) => x.code === c && x.id === id)) : items.filter((x) => x.code === c && x.d && x.d < edge).map((x) => x.id);
-    items.forEach((x) => { x.fresh = !(next[x.code] || []).includes(x.id); });
-    if (tidy && !same(seen, next)) LS.set("wn:seen", next);
+    const read = readMarks(), before = JSON.stringify(read), watch = new Set(LS.get("watch", []));
+    const back = (n) => ymdOf(Date.now() + 9 * 3600000 - n * 86400000), old = back(NEWS_DAYS + 5), hit = new Set(items.filter((x) => x.k === "희망가").map((x) => x.code + x.id));
+    for (const c of Object.keys(read)) {
+      if (!watch.has(c)) { delete read[c]; continue; }
+      for (const [id, d] of Object.entries(read[c])) {
+        if (id !== "_" && (d === "w" ? state.priceSure && !hit.has(c + id) : d < old)) delete read[c][id];      // 희망가는 벗어났을 때 지워 다시 닿으면 새 소식이 된다
+      }
+    }
+    for (const c of watch) read[c] ||= { _: newsFrom() };
+    items.forEach((x) => { const m = read[x.code] || {}; x.fresh = !(x.id in m) && !(x.d && x.d < (m._ || "")); });
+    if (tidy && JSON.stringify(read) !== before) LS.set("wn:read", read);
     return items;
   }
   function markRead(xs) {
-    const seen = LS.get("wn:seen", {});
-    for (const x of xs) { (seen[x.code] ||= []).includes(x.id) || seen[x.code].push(x.id); x.fresh = false; }
-    LS.set("wn:seen", seen);
+    const read = readMarks();
+    for (const x of xs) { (read[x.code] ||= { _: newsFrom() })[x.id] ??= x.d || "w"; x.fresh = false; }
+    LS.set("wn:read", read);
+  }
+  /** 예전 꼴(wn:seen {코드: [id…]}, 이 브라우저에만)은 한 번 옮긴다 */
+  function readMarks() {
+    const was = LS.get("wn:seen", null), read = LS.get("wn:read", {});
+    if (was) {
+      for (const [c, ids] of Object.entries(was)) for (const id of ids) (read[c] ||= {})[id] ??= id.startsWith("w:") ? "w" : /^d:\d{8}/.test(id) ? id.slice(2, 10) : todayKst();
+      localStorage.removeItem("stk:wn:seen");
+      LS.set("wn:read", read);
+    }
+    return read;
   }
   const shownNews = (items) => (LS.get("wn:all", false) ? items : items.filter((x) => x.k !== "공시" || NEWS_MAJOR.has(x.cat)));
   function paintBadge(items) {
@@ -3290,6 +3318,7 @@
     try { const { items, failed } = await watchNews(); paintBadge(markFresh(items, !failed.length)); } catch { /* 다음 차례에 다시 */ } finally { badgeBusy = false; }
   }
   setInterval(newsBadge, 600000);
+  window.addEventListener("stk:read", newsBadge);
   setTimeout(function first() { if (state.universe.length) newsBadge(); else setTimeout(first, 3000); }, 4000);      // 첫 화면을 다 그린 뒤에
 
   /** 관심기업 화면 위쪽 카드. 돌려주는 함수는 희망가 도달이 달라졌을 때만 다시 그린다(실시간 시세용) */
@@ -3322,6 +3351,11 @@
       items = markFresh(r.items, !failed.length);
       draw();
     }).catch((e) => { if (e instanceof AuthError) return logout(e.message, e.noAccess); if (box.isConnected) box.innerHTML = `<h3>새 소식</h3><div class="muted small">${esc(e.message)}</div>`; });
+    const onRead = () => {                       // 다른 기기에서 읽은 것이 들어왔다
+      if (!box.isConnected) return window.removeEventListener("stk:read", onRead);
+      if (items) { markFresh(items, false); draw(); }
+    };
+    window.addEventListener("stk:read", onRead);
     return () => {
       if (!items || sig() === hits) return;
       hits = sig();

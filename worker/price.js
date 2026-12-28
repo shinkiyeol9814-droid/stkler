@@ -128,7 +128,7 @@ async function user(req, env) {
 }
 const sha = async (x) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/** 계정별 설정 — 데이터 시트를 공유받은 계정만. GET {who, t, d} / PUT 본문 {watch, wish, saved} → {who, t} */
+/** 계정별 설정 — 데이터 시트를 공유받은 계정만. GET {who, t, d} / PUT 본문 {watch, wish, saved, read} → {who, t} */
 async function prefs(req, env) {
   const u = await user(req, env);
   if (u.sheet == null) {
@@ -141,16 +141,17 @@ async function prefs(req, env) {
   const key = `pref:${u.id}`;
   if (req.method === "GET") {
     const v = await env.KV.get(key, "json");
-    return { who: u.id, t: v?.t || 0, d: v?.d || {} };
+    return { v: 3, who: u.id, t: v?.t || 0, d: v?.d || {} };
   }
   const raw = await req.text();
-  if (raw.length > 100000) throw new Fail(413, "too_big");
+  if (raw.length > 400000) throw new Fail(413, "too_big");
   let b;
   try { b = JSON.parse(raw); } catch { throw new Fail(400, "bad_json"); }
   const map = (x) => x && typeof x === "object" && !Array.isArray(x);
-  if (!map(b) || !Array.isArray(b.watch) || b.watch.length > 1000 || !b.watch.every((c) => /^[0-9A-Z]{6}$/.test(c)) || !map(b.wish) || !map(b.saved)) throw new Fail(400, "bad_prefs");
+  if (!map(b) || !Array.isArray(b.watch) || b.watch.length > 1000 || !b.watch.every((c) => /^[0-9A-Z]{6}$/.test(c)) || !map(b.wish) || !map(b.saved) || (b.read !== undefined && !map(b.read))) throw new Fail(400, "bad_prefs");
   const t = Date.now();
-  await env.KV.put(key, JSON.stringify({ t, d: { watch: b.watch, wish: b.wish, saved: b.saved } }));
+  const read = b.read ?? (await env.KV.get(key, "json"))?.d?.read;       // 읽음 표시를 모르는 옛 화면이 저장해도 지우지 않는다
+  await env.KV.put(key, JSON.stringify({ t, d: { watch: b.watch, wish: b.wish, saved: b.saved, read } }));
   return { who: u.id, t };
 }
 
@@ -195,7 +196,7 @@ export default {
         if (!/^[0-9A-Z]{6}$/.test(code) || !/^20\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(to)) throw new Fail(400, "bad_query");
         return send({ at: Date.now(), step: STEP * n, d: await daily(env, code, to, n) });
       }
-      return send({ name: "stkler-price", v: 2 });
+      return send({ name: "stkler-price", v: 3 });
     } catch (e) {
       return send({ error: e instanceof Fail ? e.message : "network" }, e instanceof Fail ? e.status : 502);      // 예외 글에는 주소·키가 섞일 수 있어 그대로 내보내지 않는다
     }
