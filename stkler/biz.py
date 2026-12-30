@@ -172,14 +172,17 @@ _REV_ROW = re.compile(r"^[ㆍ·•\-\[]*(?:[ⅠI1]\.?)?(매출액?|영업수익|
 
 
 def revenue(txt):
-    """이번 보고서의 누적 매출(억원) — '요약재무정보'(비어 있으면 손익계산서)의 이번 열(연결이 먼저 나온다). 부문·지역 표의 단위를 검산하는 데 쓴다. 못 찾으면 None."""
+    """이번 보고서의 누적 매출(억원) — '요약재무정보'(비어 있으면 손익계산서)의 이번 열(연결이 먼저 나온다). 부문·지역 표의 단위를 검산하는 데 쓴다. 못 찾으면 None.
+    요약표의 단위는 회사가 잘못 적기도 해서(애니플러스 2024.09 — 원으로 적고 '천원') 손익계산서와 1,000배·100만 배 다르면 손익계산서를 믿는다."""
     m = re.search(r"<TITLE[^>]*>[^<]*요약\s*재무\s*정보[^<]*</TITLE>", txt)
     if not m:
         return None
-    mult = None                                       # 단위는 첫 표 앞에만 적고 매출은 둘째 표에 있는 회사(KCC) — 표에 단위가 없으면 앞 표의 단위를 잇는다
-    for tm in _TABLE.finditer(txt, m.end(), m.end() + 600000):      # 요약표가 비어 있으면 바로 뒤의 손익계산서
+    txt = txt[m.end():m.end() + 600000]               # 단위는 이 장 안에서만 찾는다 — 앞 장 끝의 '천원'을 가져온 적이 있다(우양피앤엘 2026.06)
+    mult = first = None                               # 단위는 첫 표 앞에만 적고 매출은 둘째 표에 있는 회사(KCC) — 표에 단위가 없으면 앞 표의 단위를 잇는다
+    for tm in _TABLE.finditer(txt):                   # 요약표가 비어 있으면 바로 뒤의 손익계산서
         g = grid(tm.group(0))
-        mult = table_unit(txt, tm.start(), g)[0] or mult
+        unit = table_unit(txt, tm.start(), g)[0]
+        mult = unit or mult
         i = next((i for i, r in enumerate(g) if r and _REV_ROW.match(r[0].replace(" ", ""))), None)
         if not i:
             continue
@@ -188,11 +191,15 @@ def revenue(txt):
         if not cols:
             continue
         v = num(r[_pick_cur(labels, cols)])           # 3개월·누적이 나란하면 누적
-        if mult is None or v * mult > 1e15:           # 단위가 없거나 '백만원'이라 적고 원으로 적은 표(마음AI) — 1,000조원이 넘는 매출은 없다
-            mult = 1.0
-        if v * mult >= 1e8:
-            return v * mult / 1e8
-    return None
+        k = 1.0 if mult is None or v * mult > 1e15 else mult      # 단위가 없거나 '백만원'이라 적고 원으로 적은 표(마음AI) — 1,000조원이 넘는 매출은 없다
+        if v * k < 1e8:
+            continue
+        v = v * k / 1e8
+        if first is None:
+            first = v
+        elif unit and re.search(r"손\s*익\s*계\s*산\s*서", _txt(txt[max(0, tm.start() - 3000):tm.start()])[-300:]):
+            return v if any(0.98 <= first / v / b <= 1.02 for b in (1e3, 1e-3, 1e6, 1e-6)) else first
+    return first
 
 
 _BACKLOG_KW = re.compile(r"수주잔고|수주잔액|계약잔액")
