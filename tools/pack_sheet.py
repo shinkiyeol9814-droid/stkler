@@ -412,7 +412,7 @@ def do_audit(st):
         v = sorted(hit[k], key=lambda c: -cap[c])
         print(f"  {k}: {len(v):,} · 상위300 {sum(c in big for c in v)} · {','.join(v[:25])}")
     for k in hit:
-        if "단위가" in k:
+        if "단위가" in k or k.startswith(("부문 영업이익: 없음(표", "부문 영업이익: 1년 넘은 옛 값뿐", "부문 영업이익: 최근 1년", "지역 매출")):     # 다시 읽을 종목(nightly.yml codes)
             print("codes " + k + "=" + ",".join(sorted(hit[k])))
 
 
