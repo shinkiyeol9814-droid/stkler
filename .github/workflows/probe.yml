@@ -14,7 +14,7 @@ on:
         description: "부문 영업이익을 못 찾은 보고서의 표 출력(1)"
         default: ""
       deep:
-        description: "최근 13건까지 읽고 원문도 아티팩트로 남기기(1)"
+        description: "최근 13건까지 읽고 원문도 아티팩트로 남기기(1), 최신 둘만 넓게(2)"
         default: ""
       mode:
         description: "biz(사업정보) | own(주주·자사주·공급계약) | own-raw(응답 원본 키도) | fq(분기 전체 재무제표) | prov(잠정실적 공시 — codes 칸에 시작일,끝일,이름별 표본 수) | industry(업황 수집을 로컬 저장소로 — 시트에 안 씀) | kosis(통계표 찾기 — codes 칸에 찾기:낱말 또는 표:ID) | local(?local 미리보기용 docs/local 묶음) | local-q(그중 분기 실적·잠정실적만 — 몇 분)"

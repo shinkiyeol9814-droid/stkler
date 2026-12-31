@@ -43,7 +43,7 @@ def one(code, cm):
             print(f"{code}: 고유번호 없음")
             return
         deep = os.environ.get("DEEP")                # 2단계와 같은 범위 + 주석 원문을 남긴다(로컬에서 해석을 고칠 때)
-        reps = biz.want_reports(biz.report_list(cc), *((13, 3) if deep else (5, 1)))     # 배치 1단계와 같은 범위
+        reps = biz.want_reports(biz.report_list(cc), *((2, 0) if deep == "2" else (13, 3) if deep else (5, 1)))     # 배치 1단계와 같은 범위, 2 = 최신 둘(+사업보고서)만 — 여러 종목을 넓게 볼 때
         obj = {"v": 1, "code": code}
         latest = max((r["period"] for r in reps), default="")
         for rep in sorted(reps, key=lambda r: r["period"]):
