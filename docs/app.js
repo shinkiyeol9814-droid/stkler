@@ -1067,7 +1067,9 @@
       const chart = echarts.init(box, theme, opts);
       const set = chart.setOption.bind(chart);
       let lg = null, cats = null, pad = 70;                // pad: 세로축 글자가 차지하는 폭(어림)
-      const ticks = () => ({ interval: axisStep(cats, chart.getWidth() - pad), hideOverlap: false });
+      let names = false;                         // 가로축이 기간이 아니라 이름(부문 비교) — 건너뛰지 않고 모두, 칸 폭에 맞춰 줄을 바꿔 적는다
+      const ticks = () => (names ? { interval: 0, hideOverlap: false, overflow: "break", lineHeight: 14, width: Math.max(28, (chart.getWidth() - pad) / cats.length - 6) }
+        : { interval: axisStep(cats, chart.getWidth() - pad), hideOverlap: false });
       const fit = () => {                        // 범례가 차지한 만큼 차트 높이를 줄여 카드 크기를 비슷하게 유지
         if (!box.isConnected) return;
         box.style.height = "";
@@ -1079,6 +1081,7 @@
         if (opt.tooltip) opt.tooltip.confine = true;
         if (opt.xAxis?.type === "category" && opt.xAxis.data?.length) {
           cats = opt.xAxis.data.map(String);
+          names = !!opt.xAxis.names;
           pad = Array.isArray(opt.yAxis) && opt.yAxis.length > 1 ? 110 : 70;
           opt.xAxis.axisLabel = { ...opt.xAxis.axisLabel, ...ticks() };
         }
@@ -1206,7 +1209,7 @@
         axisPointer: { type: ser.some((s) => s.type === "line") ? "line" : "shadow", shadowStyle: { color: "rgba(128,128,128,.12)" }, lineStyle: { color: c.muted } },
       },
       xAxis: {
-        type: "category", data: data.map((r) => r.label), axisTick: { show: false },
+        type: "category", data: data.map((r) => r.label), names: o.names, axisTick: { show: false },
         axisLine: { lineStyle: { color: c.line } }, axisLabel: { color: c.muted, fontSize: 11 },      // 적을 기간은 EC(axisStep)가 고른다
       },
       yAxis: two ? ax.map((a, i) => ({ type: "value", position: i ? "right" : "left", ...a, splitLine: { show: !i, lineStyle: { color: c.line } },
@@ -2659,11 +2662,15 @@
         if (!out.some((r) => r.ym === ym)) out.push({ label: `${y.slice(2)}.${String(acc).padStart(2, "0")}`, ym, v: annual[y] });
       }
       out.sort((a, c) => a.ym.localeCompare(c.ym));
-      // 4분기 누적인데 빠진 분기가 있으면(옛 해는 사업보고서 연간 값만 있다) 결산월마다 한 점 + 가장 최근 값으로 찍는다.
+      // 4분기 누적인데 옛 해에 빠진 분기가 있으면(옛 해는 사업보고서 연간 값만 있다): 최근이 5개 분기 넘게 이어지면 그 구간만 분기마다 그리고
+      // (옛 해는 '연도'에서 본다), 그만큼도 안 이어지면 결산월마다 한 점 + 가장 최근 값으로 찍는다.
       // 빈 칸이 듬성듬성 박히지 않고 점 사이가 1년으로 고르다(마지막 한 칸만 더 짧을 수 있다).
       const ye = String(acc).padStart(2, "0");
-      const holes = out.some((r, i) => i && addMonths(out[i - 1].ym, 3) < r.ym);
-      const yearly = state.unit === "TTM" && holes;
+      let t0 = out.length - 1;
+      while (t0 > 0 && addMonths(out[t0 - 1].ym, 3) >= out[t0].ym) t0--;
+      const tail = state.unit === "TTM" && t0 > 0 && out.length - t0 >= 5;
+      if (tail) out.splice(0, t0);
+      const yearly = state.unit === "TTM" && t0 > 0 && !tail;
       const step = yearly ? 12 : 3;
       let src = out;
       if (yearly) {
@@ -2680,6 +2687,7 @@
       }
       const res = yearly ? full.slice(-(state.span + 1)) : full.slice(-state.span * 4);
       res.yearly = yearly;
+      res.tail = tail;
       return res;
     };
     const annualSeg = () => {                       // 사업보고서의 다년 값 {연도: {부문: 값}} — 최신 보고서가 이긴다
@@ -2687,14 +2695,19 @@
       for (const ry of Object.keys(b.seg || {}).sort()) for (const [n, ys] of b.seg[ry]) for (const [y, v] of Object.entries(ys)) (A[y] ||= {})[n] = v;
       return A;
     };
-    const uName = (list) => (list?.yearly ? "최근 4분기 누적 · 빈 분기가 있어 결산월마다(+최근)" : unitName());
+    const uName = (list) => (list?.yearly ? "최근 4분기 누적 · 빈 분기가 있어 결산월마다(+최근)" : list?.tail ? "최근 4분기 누적 · 그 앞은 '연도'에서" : unitName());
+    /** 이름이 모두 '전자재료 · …'처럼 같은 말로 시작하면 그 말을 뺀 이름을 돌려주는 함수 */
+    const shortName = (names) => {
+      const xs = names.filter((n) => n !== "__etc" && n !== "합계"), head = xs[0]?.split(" · ")[0] + " · ";
+      return xs.length > 1 && xs.every((n) => n.startsWith(head) && n.length > head.length) ? (n) => (n.startsWith(head) ? n.slice(head.length) : n) : (n) => n;
+    };
     /** 이름마다 기간 막대를 나란히 — 옅은 색이 옛 기간, 진한 색이 최근 */
     const compareCard = (g, title, list, names, nm = (n) => n) => {
       const ps = list.filter((r) => names.some((n) => r[n] != null)).slice(-12);
       if (ps.length < 2 || names.length < 2) return;
       const [r, gg, b] = css("--s1").match(/\w\w/g).map((x) => parseInt(x, 16));
-      card(g, { title, sub: `${uName(list)} · 억원 · 왼쪽 옅은 막대 ${ps[0].label} → 오른쪽 진한 막대 ${ps[ps.length - 1].label}`, legend: false,
-        data: names.map((n) => ({ label: nm(n).length > 9 ? `${nm(n).slice(0, 8)}…` : nm(n), ...Object.fromEntries(ps.map((p, i) => ["p" + i, p[n] ?? null])) })),
+      card(g, { title, sub: `${uName(list)} · 억원 · 왼쪽 옅은 막대 ${ps[0].label} → 오른쪽 진한 막대 ${ps[ps.length - 1].label}`, legend: false, names: true,
+        data: names.map((n) => ({ label: nm(n).length > 16 ? `${nm(n).slice(0, 15)}…` : nm(n), ...Object.fromEntries(ps.map((p, i) => ["p" + i, p[n] ?? null])) })),
         series: ps.map((p, i) => ({ name: p.label, key: "p" + i, color: `rgba(${r},${gg},${b},${(0.22 + (0.78 * i) / (ps.length - 1)).toFixed(2)})` })) });
     };
     const CAP = { name: "시가총액", key: "__cap", type: "line", right: true, color: css("--text") };
@@ -2713,13 +2726,14 @@
         return o;
       });
       const keys = [...main, ...(rest.length ? ["__etc"] : [])];
-      const ser = shaped(keys.map((n) => ({ name: n === "__etc" ? "그 외" : n, key: n })));
-      d.yearly = list.yearly;
+      const cut = shortName(keys), nm = (n) => (n === "__etc" ? "그 외" : cut(n));
+      const ser = shaped(keys.map((n) => ({ name: nm(n), key: n })));
+      d.yearly = list.yearly; d.tail = list.tail;
       const lastRow = [...d].reverse().find((r) => keys.some((n) => r[n] != null));
       if (lastRow && keys.length > 1) pieCard(g, `${title} 매출 비중 (${lastRow.label})`, `가장 최근 기간 · 음수(연결조정 등)는 뺐다`,
-        keys.map((n) => [n === "__etc" ? "그 외" : n, lastRow[n]]).filter(([, v]) => v > 0));
+        keys.map((n) => [nm(n), lastRow[n]]).filter(([, v]) => v > 0));
       card(g, { title: `${title} 매출`, sub: `${uName(list)} · 억원 · ${src} · 시가총액은 기간 말 월말 종가 × 현재 주식수`, data: d, series: d.some((r) => r.__cap != null) ? [...ser, CAP] : ser, gaps: true });
-      compareCard(g, `${title} 매출 비교`, d, keys, (n) => (n === "__etc" ? "그 외" : n));
+      compareCard(g, `${title} 매출 비교`, d, keys, nm);
       const sh = d.map((r) => {
         const tot = keys.reduce((a, n) => a + Math.max(0, r[n] || 0), 0);
         return Object.fromEntries([["label", r.label], ...keys.map((n) => [n, tot > 0 && r[n] != null ? (Math.max(0, r[n]) / tot) * 100 : null])]);
@@ -2732,13 +2746,16 @@
     stackCards(g, "사업부문별", "사업보고서 '매출 및 수주상황' · 부문 간 내부거래 포함", unitSeries(b.sq, annualSeg()));
     if (!Object.keys(b.sq || {}).length && !Object.keys(b.seg || {}).length) card(g, { title: "사업부문별 매출", data: [], series: [{ key: "x" }], empty: "보고서에서 부문별 매출 표를 찾지 못했습니다." });
     // 부문별 영업이익 — 재무제표 주석의 영업부문 표 [[부문, 매출, 영업이익]] (보고서마다 그 해 누적)
-    const oq = b.oq || {}, oneSeg = !!(b.one || {})[Object.values(b.src || {}).sort().pop()];
+    const lastRep = Object.values(b.src || {}).sort().pop(), oneSeg = !!(b.one || {})[lastRep], oqLast = Object.keys(b.oq || {}).sort().pop();
+    const oqOld = !!oqLast && state.unit !== "Y" && ymDiff(oqLast, lastRep) > 12;      // 1년 넘게 끊긴 옛 값뿐이면 지금 실적처럼 그리지 않는다('연도'에서는 옛 해로 보인다)
+    const oq = oqOld ? {} : b.oq || {};
     const pick = (i) => Object.fromEntries(Object.entries(oq).map(([p, r]) => [p, r.map((x) => [x[0], x[i]])]));
     const ops = unitSeries(pick(2), null), sls = unitSeries(pick(1), null);
     const srcOp = "재무제표 주석 '영업부문' · 매출은 같은 표(부문 간 거래 포함)";
     if (!ops.some((r) => Object.keys(r.v).length)) {
       card(g, { title: "사업부문별 영업이익", data: [], series: [{ key: "x" }], empty: oneSeg
-        ? "회사가 '단일부문'으로 공시해 부문별 영업이익이 없습니다.\n사업부문별로는 매출만 나눠 적는 회사입니다."
+        ? "회사가 '단일부문'으로 공시해 부문별 영업이익이 없습니다.\n사업부문별로는 매출만 나눠 적는 회사입니다." + (oqOld ? `\n(${per(oqLast)}까지의 옛 값은 '연도'에서 볼 수 있습니다)` : "")
+        : oqOld ? `최근 보고서 주석에서 부문별 영업이익 표를 찾지 못했습니다.\n마지막으로 읽은 값은 ${per(oqLast)}이고, '연도'에서 볼 수 있습니다.`
         : Object.keys(b.src || {}).length && (b.ver || 0) >= 3
         ? "보고서 주석에서 부문별 영업이익 표를 찾지 못했습니다(단일 부문이거나 표 꼴이 다른 회사)."
         : "부문별 영업이익은 사업보고서를 다시 읽는 중입니다(새벽 배치가 시가총액 큰 종목부터)." });
@@ -2755,7 +2772,7 @@
       if (lastRow) pieCard(g, `사업부문별 영업이익 비중 (${lastRow.label})`, "가장 최근 기간 · 적자 부문은 뺐다",
         names.map((n) => [n, lastRow[n]]).filter(([, v]) => v > 0));
       card(g, { title: "사업부문별 영업이익", sub: `${uName(ops)} · 억원 · ${srcOp}${Object.keys(peak).length > 8 ? " · 부문이 많아 8개만" : ""}`, data: d, gaps: true, series: shaped(ser) });
-      d.yearly = ops.yearly;
+      d.yearly = ops.yearly; d.tail = ops.tail;
       compareCard(g, "사업부문별 영업이익 비교", d, names);
       const sh = d.map((r) => {
         const tot = names.reduce((a, n) => a + Math.max(0, r[n] || 0), 0);
@@ -2824,7 +2841,7 @@
         const labs = lastRows.map((r) => r[0]).slice(0, 8);
         const d = utAll.map(([, x, label]) => Object.fromEntries([["label", label], ...labs.map((l, i) => ["u" + i, (x?.rows || []).find((r) => r[0] === l)?.[1] ?? null]),
           ["tot", x?.total ?? null]]));
-        const ser = labs.map((l, i) => ({ name: l === "-" ? "전체" : l, key: "u" + i, type: "line" }));
+        const cut = shortName(labs), ser = labs.map((l, i) => ({ name: l === "-" ? "전체" : cut(l), key: "u" + i, type: "line" }));
         if (!labs.length) ser.push({ name: "평균", key: "tot", type: "line" });
         card(g3, { title: "부문별 가동률", sub: `${when} · 정기보고서 '생산설비' 표 · % · 대개 그 해 누적 · 세로축은 값 범위에 맞춤`, data: d, gaps: true, fmt: fmt.pct, scale: true, series: ser });
       }

@@ -1129,10 +1129,23 @@ def _not_region(rows):
     return None if reg * 2 >= len(rows) else rows
 
 
+def _fit_unit(got, g, mult, rev):
+    """부문 매출 합이 보고서 매출(rev, 억원)과 1,000의 거듭제곱만큼 다르면 단위를 잘못 읽은 것 — 배수를 고쳐 다시 읽는다(대주전자재료 2016·2019: 천원을 원으로).
+    부문 간 거래가 있어 합이 매출보다 클 수 있으므로 0.6~3배면 맞는 것으로 본다. 가릴 수 없으면 그대로 둔다."""
+    size = lambda rows: sum(abs(s or 0) for _, s, _ in rows)
+    if not rev or rev <= 10 or all(s is None for _, s, _ in got) or 1 / 20 < size(got) / rev < 20:
+        return got
+    for k in (1e3, 1e-3, 1e6, 1e-6):
+        new = _seg_from_grid(g, mult * k)
+        if new and 0.6 <= size(new) / rev <= 3:
+            return new
+    return got
+
+
 _OP_RAW = re.compile(r"영\s*업\s*(이\s*익|손\s*익|\(\s*손\s*\)\s*익)|부\s*문\s*(이\s*익|손\s*익)")
 
 
-def seg_profit(txt):
+def seg_profit(txt, rev=None):
     """부문별 매출·영업이익(이번 보고서 누적) [[부문, 매출, 영업이익]] | None — 연결재무제표 주석의 영업부문 표."""
     m = re.search(r"<TITLE[^>]*>[^<]*연결\s*재무제표\s*주석", txt) or re.search(r"<TITLE[^>]*>[^<]*재무제표\s*주석", txt)
     if not m:
@@ -1163,6 +1176,7 @@ def seg_profit(txt):
             got = _not_region(_seg_from_grid(g, mult))
             if not got:
                 continue
+            got = _fit_unit(got, g, mult, rev)
             # 3개월 표와 누적 표를 따로 싣는 회사(삼성전자 3분기)는 누적을 쓴다 — 표 바로 앞 글로 가린다
             w = re.findall(r"전\s*(?:분\s*기|반\s*기|기)|당\s*(?:분\s*기|반\s*기|기)|누\s*적", _txt(txt[max(0, tm.start() - 1500):tm.start()])[-60:] + " " + " ".join(g[0][:3]))
             prior = [x for x in w if "적" not in x][-1:]
@@ -1352,7 +1366,7 @@ def parse_report(rep, with_tables, with_doc=False):
         return {"op": op, "part": True} if op else None
     fy = int(rep["period"][:4])
     out = {"bl": backlog(txt), "ut": utilization(txt, fy), "seg": (seg := segments(txt, fy, rev := revenue(txt, fy))), "rd": rnd(txt, fy), "reg": regions(txt, fy, rev, _seg_total(seg)),
-           "op": seg_profit(txt), "em": staff(txt)}
+           "op": seg_profit(txt, rev), "em": staff(txt)}
     out["one"] = not out["op"] and single_segment(txt)
     if with_doc:
         out["doc"] = full_text(txt)
