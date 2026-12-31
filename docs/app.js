@@ -96,7 +96,7 @@
     if (live.length) bar.firstChild.style.width = `${Math.max(p, 4)}%`;
     const kb = jobs.reduce((a, j) => a + j.got, 0) / 1024;
     const wake = live.length && live.every((j) => j.cold && !j.got);
-    const names = wake ? "데이터 시트를 여는 중 — 오랜만에 열면 5초쯤 걸립니다" : [...new Set(live.map((j) => j.name + (j.got ? " 받는 중" : " 요청 중")))].join(" · ");
+    const names = slowTill > Date.now() ? "구글 읽기 한도(1분 60번)를 넘어 잠시 기다리는 중 — 저절로 이어집니다" : wake ? "데이터 시트를 여는 중 — 오랜만에 열면 5초쯤 걸립니다" : [...new Set(live.map((j) => j.name + (j.got ? " 받는 중" : " 요청 중")))].join(" · ");
     const txt = live.length ? `${p}% · ${kb >= 1024 ? (kb / 1024).toFixed(1) + "MB" : Math.round(kb) + "KB"}${names ? " · " + names : ""}` : "";
     document.querySelectorAll(".loading:not(.err)").forEach((el) => {     // 화면의 '불러오는 중' 자리마다 막대를 붙인다
       let pr = el.querySelector(".lprog");
@@ -148,20 +148,61 @@
     } finally { netEnd(job, ok); }
   }
 
-  async function sheets(range, quiet = false, again = false) {
+  // 구글 한도: 계정마다 1분에 읽기 60번(넘으면 429). 넘으면 모든 읽기를 함께 쉬었다 다시 보낸다 — 1분이면 풀린다.
+  const RETRY_MS = { 429: [3000, 6000, 12000, 20000, 30000], 500: [1000, 3000], 502: [1000, 3000], 503: [1000, 3000] };
+  let slowTill = 0;
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function fetchSheet(url) {
+    for (let n = 0; ; n++) {
+      while (slowTill > Date.now()) await pause(slowTill - Date.now() + Math.random() * 1000);
+      if (n && !state.token) throw new Error("로그아웃했습니다.");
+      await needToken();
+      const r = await fetch(url, { headers: { Authorization: `Bearer ${state.token.access_token}` } });
+      const ms = RETRY_MS[r.status]?.[n];
+      if (!ms) return r;
+      if (r.status === 429) slowTill = Math.max(slowTill, Date.now() + ms); else await pause(ms);
+    }
+  }
+  const sheetId = (tab) => (AWAY[tab] ? CFG[`${AWAY[tab]}_SHEET_ID`] : CFG.SHEET_ID);
+  const flying = new Map();                     // 받는 중인 범위 → 같은 것을 또 부르면 함께 쓴다
+  function sheets(range, quiet = false) {
+    const f = flying.get(range);
+    if (f && f.token === state.token && (quiet || !f.quiet)) return f.p;
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId(range.split("!")[0])}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
+    const me = { token: state.token, quiet };
+    me.p = readSheet(url, range, netKey(range), quiet).then((x) => x.values || []).finally(() => { if (flying.get(range) === me) flying.delete(range); });
+    flying.set(range, me);
+    return me.p;
+  }
+  /** 여러 범위를 시트 파일마다 요청 하나로 묶어 읽는다(batchGet — 한도에 한 번으로 센다). 묶음이 안 되면 그 파일 것만 하나씩. 못 읽은 범위는 null */
+  async function sheetsAll(ranges) {
+    const out = new Map(), by = new Map();
+    for (const r of ranges) { const id = sheetId(r.split("!")[0]); by.set(id, [...(by.get(id) || []), r]); }
+    await Promise.all([...by].map(async ([id, rs]) => {
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${rs.map((r) => `ranges=${encodeURIComponent(r)}`).join("&")}`;
+      try {
+        const got = (await readSheet(url, rs[0], `${rs[0].split("!")[0]}!묶음${rs.length}`, false)).valueRanges || [];
+        rs.forEach((r, i) => out.set(r, got[i]?.values || []));
+      } catch (e) {
+        if (e instanceof AuthError) throw e;
+        if (e.status !== 400) return;            // 400 = 없는 탭이 하나 섞였다 → 나머지라도 읽는다
+        await Promise.all(rs.map((r) => sheets(r).then((v) => out.set(r, v), (x) => { if (x instanceof AuthError) throw x; })));
+      }
+    }));
+    return ranges.map((r) => out.get(r) ?? null);
+  }
+  async function readSheet(url, range, key, quiet, again = false) {
     const tab = range.split("!")[0], away = AWAY[tab];
-    const id = away ? CFG[`${away}_SHEET_ID`] : CFG.SHEET_ID;
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE`;
     await needToken();
     const t0 = performance.now();
-    const job = quiet ? { done: true, got: 0, est: 1, t0, ms: 1 } : netStart(netKey(range));
+    const job = quiet ? { done: true, got: 0, est: 1, t0, ms: 1 } : netStart(key);
     let r;
-    try { r = await fetch(url, { headers: { Authorization: `Bearer ${state.token.access_token}` } }); } catch (e) { netEnd(job); throw e; }
+    try { r = await fetchSheet(url); } catch (e) { netEnd(job); throw e; }
     if (!r.ok) netEnd(job);
     if (r.status === 401) {
       if (again || !state.token) throw new AuthError("로그인이 만료되었습니다. 다시 로그인해 주세요.");
       state.token.exp = 0;                         // 토큰을 이어 받을 때까지 기다렸다 한 번 더
-      return sheets(range, quiet, true);
+      return readSheet(url, range, key, quiet, true);
     }
     if (r.status === 403 || r.status === 404) {
       // 동의 화면에서 'Google Sheets' 항목을 체크하지 않으면 토큰에 권한이 없어 403이 난다 — 시트 공유와는 별개
@@ -170,11 +211,11 @@
       if (away) throw Object.assign(new Error(`${away === "DOC" ? "원문" : "종목 데이터"} 시트(Stkler_${away})를 아직 공유받지 못했습니다. 관리자에게 요청해 주세요.`), { ask: true });
       throw new AuthError("이 계정은 아직 접근 권한이 없습니다.", true);
     }
-    if (!r.ok) throw Object.assign(new Error(`시트 읽기 실패 (${r.status})`), { status: r.status });
-    const body = quiet ? await r.text() : await readCounted(r, netKey(range), job);
+    if (!r.ok) throw Object.assign(new Error(r.status === 429 ? "구글 읽기 한도(1분 60번)를 넘었습니다. 1분쯤 뒤 다시 시도해 주세요." : `시트 읽기 실패 (${r.status})`), { status: r.status });
+    const body = quiet ? await r.text() : await readCounted(r, key, job);
     try { LS.set(warmKey(tab), Date.now()); } catch { /* 저장 공간 부족은 무시 */ }
     if (window.STK_DEBUG) console.log(`[sheets] ${range} ${Math.round(performance.now() - t0)}ms ${Math.round(body.length / 1024)}KB`);
-    return JSON.parse(body).values || [];
+    return JSON.parse(body);
   }
   // 종목코드 → 행 번호(company·own·flow_s·biz). 지난번 지도를 localStorage에 두고, 읽은 행의 A열이 그 종목인지 확인한다 —
   // 왕복 한 번(A열 전체 읽기)을 아낀다. 행이 바뀌었으면 지도를 새로 받아 다시 읽는다.
@@ -449,6 +490,7 @@
 
   async function api(action, params = {}) {
     if (CFG.API_URL === "local") {
+      if (action === "cols" && params.ranges) return Promise.all(params.ranges.map((range) => api("cols", { range })));
       const url = action === "universe" ? "local/universe.json" : action === "company" ? `local/${params.code}.json`
         : action === "biz" ? `local/biz_${params.code}.json`
         : action === "rowjson" ? `local/${params.tab === "flow_s" ? "flow" : params.tab}_${params.code}.json`
@@ -499,7 +541,7 @@
       return out;
     }
     if (action === "docrow") return rowVals("biz_doc", String.fromCharCode(67 + params.n), params.code);      // [code, updated, have, c1 … cn]
-    if (action === "cols") return sheets(params.range);      // 데이터 점검 화면 — 열 몇 개를 사본 없이 그대로
+    if (action === "cols") return sheetsAll(params.ranges);      // 데이터 점검 화면 — 열 몇 개씩을 사본 없이 그대로, 요청은 시트 파일마다 하나
     if (action === "biz") return api("rowjson", { tab: "biz", col: "E", code: params.code });   // 사업정보 (code, updated, lvl, src, json)
     if (action === "rowjson") return copyFirst(`${params.tab}:${params.code}`, (quiet) => rowCell(params.tab, params.col, params.code, quiet), (v) => {
       if (params.tab === "biz") (state.bizCache ||= new Map()).set(params.code, v);
@@ -677,8 +719,11 @@
       if (drawn && got.length) setUniverse(got, at);          // 이미 그린 화면은 시세만 바꾼다
       else { state.universe = got; state.priceAt = at; LS.set("universe", { t: Date.now(), rows: got, at }); route(); }
     } catch (e) {
-      await me;                    // 권한 없음 안내에 어느 계정인지 보여 주려고 사용자 정보를 기다린다
-      throw e;
+      if (e instanceof AuthError) { await me; throw e; }                   // 권한 없음 안내에 어느 계정인지 보여 주려고 사용자 정보를 기다린다
+      if (!state.token && CFG.API_URL !== "local") return;                 // 받는 사이 로그아웃했다
+      if (cached.length || !needsList) return;                             // 잠깐의 오류 — 지난번 목록으로 계속(1분마다 watchPrice가 다시 본다)
+      $("#view").innerHTML = `<div class="loading err">${esc(e.message)}<br><button type="button" class="gbtn" style="margin-top:14px">다시 시도</button></div>`;
+      $("#view button").onclick = () => start().catch(fail);
     }
   }
 

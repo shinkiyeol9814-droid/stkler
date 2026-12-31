@@ -95,7 +95,7 @@ AI 코딩 에이전트(Claude Code 등)를 위한 프로젝트 가이드. 코드
 | `docs/compare.js` | 기업비교(`#/compare/{코드,…}`, 최대 5개 — localStorage `stk:cmp`). 포트폴리오 화면은 사용자 요청으로 뺐다(2026-12-23) — 다시 넣지 말 것 |
 | `tools/probe_own.py` | 주주·자사주·공급계약 수집 시험(`probe.yml` 입력 `mode=own`/`own-raw`, `dump`=계정 이름 정규식) |
 | `docs/featuremap.js` | ETC > 기능맵(`#/featuremap`, 임시) — 비교 서비스 이름은 'B사'로만 적는다(공개 리포). 기능을 더하면 `ROWS`의 상태도 고칠 것. 항목 이름(앞 세 값)이 메모 키라 바꾸지 말고, 꼭 옮겨야 하면 `MOVED`에 옛 키 → 새 키를 적는다. 메모는 localStorage `stk:fmap:memo`, 사용자가 '메모 복사' 글을 붙여 넣으면 그 요청대로 구현 |
-| `docs/datacheck.js` | ETC > 데이터 점검(`#/datacheck`) — 탭마다 코드·날짜 열만 읽어(`api("cols")`, 사본 없음) 코스피·코스닥별로 들어온 종목 수·빠진 종목을 센다. 탭·열 순서를 바꾸면 `SETS`의 범위도 고칠 것. 대조는 `sheet.yml` mode=check(집계 수만 찍는다) |
+| `docs/datacheck.js` | ETC > 데이터 점검(`#/datacheck`) — 탭마다 코드·날짜 열만 읽어(`api("cols", {ranges})`, 사본 없음, 시트 파일마다 요청 하나) 코스피·코스닥별로 들어온 종목 수·빠진 종목을 센다. 탭·열 순서를 바꾸면 `SETS`의 범위도 고칠 것. 대조는 `sheet.yml` mode=check(집계 수만 찍는다) |
 | `docs/valuation.js` | 종목 화면 '가치평가' 탭(`#/{코드}/sim`) — `window.STK_VAL`. Stkapp 가치평가 시뮬레이터를 옮긴 것 |
 | `docs/changelog.json` | 앱의 '버전 이력'(사이드바 위 버전 단추). **아래 '버전 이력 규칙' 참고** |
 | `docs/config.js` | OAuth 클라이언트 ID·시트 ID(공개 값). `?local` 로컬 모드, `?surge=local` |
@@ -397,6 +397,9 @@ GitHub 자체 `schedule`은 믿을 수 없다 — 2026-12-10 18:00 UTC(03:00 KST
 - **차트는 `EC.init`으로 만든다**(app.js, 별도 화면은 `ctx.echarts`가 이것): `legend.top: 0`이면 범례를 차트 밖 HTML(`.lgd`)로 그려 겹치지 않게 하고,
   ResizeObserver로 폭 변화에 맞춘다. 좁은 화면 규칙은 style.css 맨 끝 블록(860px) — 새 격자는 `minmax(min(Npx, 100%), 1fr)`로.
   가로축에 적을 기간은 `EC`의 `axisStep`이 고른다(v1.35): 최신 기간(추정 (E)이 있으면 마지막 실적)부터 거꾸로, 분기는 한 분기 걸러 — 차트마다 `interval`·`hideOverlap`을 따로 적지 말 것.
+- **구글 읽기 한도(2027-01-01):** Sheets API는 **계정마다 1분에 읽기 60번**(프로젝트 전체 300번)이고 넘으면 429다. 데이터 점검이 열 때마다 26번씩 읽어 새로고침 두세 번에 걸렸고, 그때 로그인 화면으로 내보내 다시 새로고침하게 만들었다.
+  이제 `fetchSheet()`가 429·5xx면 모든 읽기를 함께 쉬었다 다시 보내고(`slowTill`), 잠깐의 오류로는 로그인 화면에 보내지 않는다(권한·만료 `AuthError`만). 여러 범위를 한 화면에서 읽을 땐 `sheetsAll()`(batchGet — 파일마다 요청 하나)을 쓸 것. 새 시트 읽기는 `sheets()`·`sheetsAll()`만 거친다.
+  얼마나 썼는지는 GCP 콘솔 → Google Sheets API → 측정항목(1시간, Credentials로 거르기)에서 본다.
 - **진행률·행 지도(v1.21):** `sheets()`는 본문을 조각마다 세며 읽어(`readCounted`) 위쪽 `#netbar`와 화면의 모든 `.loading`에 막대·%를 붙인다.
   분모는 지난번 크기(localStorage `stk:sz`, 키 = 탭!열 꼴), 처음엔 `NET_GUESS`. 종목별 탭(company·own·flow_s·biz)의 코드→행 지도는
   localStorage `stk:rows:{탭}`(3일)에 두고 `A{행}:{열}{행}`을 읽어 A열이 그 종목인지 확인한다 — 다르면 지도를 새로 받는다(`rowCell`).

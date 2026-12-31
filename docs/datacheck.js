@@ -80,11 +80,12 @@
     view.innerHTML = `<div class="ins fmap"><h2>데이터 점검</h2><div class="loading">시트에서 종목 목록을 세는 중…</div></div>`;
     const root = view.firstElementChild;
     const fails = [];
-    const get = async (range) => {
-      try { return (await api("cols", { range })) || []; }
-      catch (e) { if (onAuth(e)) throw new Error("다시 로그인해 주세요."); fails.push(range); return null; }      // 한 탭이 실패해도 나머지는 보여 준다
-    };
-    const [setRows, latRows, mkt, meta, oddRaw] = await Promise.all([Promise.all(SETS.map((s) => get(s.range))), Promise.all(LATEST.map((s) => get(s.range))), get("market!A:H"), get("meta!A:B"), api("cols", { range: "outlier!A:I" }).catch(() => null)]);
+    const ranges = [...SETS, ...LATEST].map((s) => s.range).concat("market!A:H", "meta!A:B", "outlier!A:I");
+    let got;
+    try { got = await api("cols", { ranges }); }       // 한꺼번에 묶어 읽는다 — 하나씩 부르면 두세 번 열 때 구글 한도(1분 60번)에 걸린다
+    catch (e) { if (onAuth(e)) return; throw e; }
+    ranges.slice(0, -1).forEach((r, i) => { if (!got[i]) fails.push(r); });      // 한 탭이 실패해도 나머지는 보여 준다
+    const setRows = got.slice(0, SETS.length), latRows = got.slice(SETS.length, SETS.length + LATEST.length), [mkt, meta, oddRaw] = got.slice(-3);
     if (!root.isConnected) return;                   // 세는 사이 다른 화면으로 옮겼다
     const body = (rows) => (rows || []).slice(1).filter((r) => r[0] !== "" && r[0] != null);
     const uni = body(setRows[0]).map((r) => ({ c: pad(r[0]), n: r[1], m: r[2], cap: +r[5] || 0, dart: !!r[6] })).sort((a, b) => b.cap - a.cap);
