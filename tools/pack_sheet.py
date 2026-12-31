@@ -344,6 +344,78 @@ def do_screen(st):
         print(f"  {k:12}{len(v):6,}" + (f"   {q(0)} | {q(.05)} | {q(.5)} | {q(.95)} | {q(1)}" if x else ""))
 
 
+def do_audit(st):
+    """사업정보(biz)가 종목마다 어디까지 찼는가 — 최신 보고서에 값이 있는지, 빠진 분기, 단위가 어긋난 부문 영업이익. 개수와 코드만 찍는다."""
+    from collections import defaultdict
+    cap = {str(r["code"]).zfill(6): float(r.get("mktcap") or 0) for r in st.read("universe")}
+    big = set(sorted(cap, key=cap.get, reverse=True)[:300])
+    hit, n, nb = defaultdict(list), 0, 0
+    back = lambda p, k: (lambda t: f"{t // 12}.{t % 12 + 1:02d}")(int(p[:4]) * 12 + int(p[5:]) - 1 - k)
+    for r in st.scan("biz"):
+        try:
+            o = json.loads(r["json"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        c = str(r["code"]).zfill(6)
+        src = set((o.get("src") or {}).values())
+        if not src or c not in cap:
+            continue
+        n += 1
+        nb += c in big
+        p = max(src)
+        run = [back(p, 3 * i) for i in range(12)]
+        first = min((x for x in src if x >= run[-1]), default=p)
+        if any(x not in src for x in run if x > first):
+            hit["보고서가 중간에 빠짐(최근 3년)"].append(c)
+        if p < "2026.09":
+            hit["최신 보고서가 2026.09보다 옛것"].append(c)
+        for k, name in (("sq", "부문 매출"), ("gq", "지역 매출"), ("rq", "연구개발비"), ("em", "직원"), ("ut", "가동률"), ("bl", "수주잔고")):
+            d = {x: v for x, v in (o.get(k) or {}).items() if v}
+            if not d:
+                hit[f"{name}: 하나도 없음"].append(c)
+            elif k == "em":
+                continue
+            elif p not in d:
+                hit[f"{name}: 최신 보고서만 빔"].append(c)
+            elif k in ("sq", "gq") and any(x in src and x not in d for x in run[:9]):
+                hit[f"{name}: 최근 2년 중간이 빔"].append(c)
+            if k == "sq" and p in d and back(p, 12) in d:
+                a, b = ({x[0] for x in d[y]} - {"합계"} for y in (p, back(p, 12)))
+                if not a & b:
+                    hit["부문 매출: 1년 전과 이름이 하나도 안 맞음"].append(c)
+        oq, one = {x: v for x, v in (o.get("oq") or {}).items() if v}, (o.get("one") or {}).get(p)
+        if p in oq:
+            hit["부문 영업이익: 최신까지 있음"].append(c)
+        elif oq and max(oq) >= back(p, 12):
+            hit["부문 영업이익: 최근 1년 안에 끊김"].append(c)
+        elif oq:
+            hit["부문 영업이익: 1년 넘은 옛 값뿐" + ("(지금은 단일부문)" if one else "")].append(c)
+        else:
+            hit["부문 영업이익: 없음" + ("(단일부문)" if one else "(표를 못 찾음)")].append(c)
+        ann = {}
+        for y in (o.get("seg") or {}).values():
+            for nm, v in y:
+                if nm == "합계":
+                    ann.update(v)
+        off = []
+        for x, v in oq.items():
+            tot = next((z for m, z in (o.get("sq") or {}).get(x) or [] if m == "합계"), None) or (ann.get(x[:4]) if x[5:] == "12" else None)
+            sv = sum(abs(z[1] or 0) for z in v)
+            if tot and tot > 10 and any(z[1] is not None for z in v) and not 0.02 < sv / tot < 50:
+                off.append(x)
+            elif sv < 1.5 and all(abs(z[2] or 0) < 0.2 for z in v):
+                off.append(x)
+        if off:
+            hit["부문 영업이익 표의 단위가 어긋남" + ("(최근 3년 안)" if max(off) >= run[-1] else "(옛 보고서만)")].append(c)
+    print(f"biz {n:,}종목 (그중 시총 상위 300: {nb})")
+    for k in sorted(hit):
+        v = sorted(hit[k], key=lambda c: -cap[c])
+        print(f"  {k}: {len(v):,} · 상위300 {sum(c in big for c in v)} · {','.join(v[:25])}")
+    for k in hit:
+        if "단위가" in k:
+            print("codes " + k + "=" + ",".join(sorted(hit[k])))
+
+
 def main():
     mode, arg = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
     st = SheetStore()
@@ -376,6 +448,9 @@ def main():
         return
     if mode == "screen":
         do_screen(st)
+        return
+    if mode == "audit":
+        do_audit(st)
         return
     if mode == "seg":
         do_seg(st)
