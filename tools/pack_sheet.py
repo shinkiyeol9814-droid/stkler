@@ -383,7 +383,7 @@ def do_audit(st):
                 a, b = ({x[0] for x in d[y]} - {"합계"} for y in (p, back(p, 12)))
                 if not a & b:
                     hit["부문 매출: 1년 전과 이름이 하나도 안 맞음"].append(c)
-        oq, one = {x: v for x, v in (o.get("oq") or {}).items() if v}, (o.get("one") or {}).get(p)
+        oq, one = {x: v for x, v in (o.get("oq") or {}).items() if v}, max(o.get("one") or {"": 0}) >= back(p, 12)      # 사업보고서에만 적는 회사가 많다
         if p in oq:
             hit["부문 영업이익: 최신까지 있음"].append(c)
         elif oq and max(oq) >= back(p, 12):

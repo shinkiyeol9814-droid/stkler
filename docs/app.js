@@ -2746,7 +2746,8 @@
     stackCards(g, "사업부문별", "사업보고서 '매출 및 수주상황' · 부문 간 내부거래 포함", unitSeries(b.sq, annualSeg()));
     if (!Object.keys(b.sq || {}).length && !Object.keys(b.seg || {}).length) card(g, { title: "사업부문별 매출", data: [], series: [{ key: "x" }], empty: "보고서에서 부문별 매출 표를 찾지 못했습니다." });
     // 부문별 영업이익 — 재무제표 주석의 영업부문 표 [[부문, 매출, 영업이익]] (보고서마다 그 해 누적)
-    const lastRep = Object.values(b.src || {}).sort().pop(), oneSeg = !!(b.one || {})[lastRep], oqLast = Object.keys(b.oq || {}).sort().pop();
+    const lastRep = Object.values(b.src || {}).sort().pop(), oqLast = Object.keys(b.oq || {}).sort().pop(), oneLast = Object.keys(b.one || {}).sort().pop();
+    const oneSeg = !!oneLast && oneLast > (oqLast || "") && ymDiff(oneLast, lastRep) <= 12;       // 사업보고서에만 '단일부문'이라 적는 회사가 많다
     const oqOld = !!oqLast && state.unit !== "Y" && ymDiff(oqLast, lastRep) > 12;      // 1년 넘게 끊긴 옛 값뿐이면 지금 실적처럼 그리지 않는다('연도'에서는 옛 해로 보인다)
     const oq = oqOld ? {} : b.oq || {};
     const pick = (i) => Object.fromEntries(Object.entries(oq).map(([p, r]) => [p, r.map((x) => [x[0], x[i]])]));
