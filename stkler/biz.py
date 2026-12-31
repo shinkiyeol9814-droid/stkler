@@ -171,13 +171,14 @@ def table_unit(txt, pos, g):
 _REV_ROW = re.compile(r"^[ㆍ·•\-\[]*(?:[ⅠI1]\.?)?(매출액?|영업수익|수익\(매출액\)|매출액\(영업수익\)|매출및지분법손익|총매출액|수익)(\(주석?[\d,]*\))?\]?$")
 
 
-def revenue(txt):
+def revenue(txt, fy=0):
     """이번 보고서의 누적 매출(억원) — '요약재무정보'(비어 있으면 손익계산서)의 이번 열(연결이 먼저 나온다). 부문·지역 표의 단위를 검산하는 데 쓴다. 못 찾으면 None.
-    요약표의 단위는 회사가 잘못 적기도 해서(애니플러스 2024.09 — 원으로 적고 '천원') 손익계산서와 1,000배·100만 배 다르면 손익계산서를 믿는다."""
+    원으로 적고 '천원'이라 쓴 표가 요약표(애니플러스 2024.09)에도 손익계산서(동신건설 2023.09)에도 있다 — 둘이 1,000배·100만 배 다르면
+    부문별 매출 표에 적힌 합계와 ±10%로 맞는 쪽을, 가릴 수 없으면 손익계산서를 믿는다."""
     m = re.search(r"<TITLE[^>]*>[^<]*요약\s*재무\s*정보[^<]*</TITLE>", txt)
     if not m:
         return None
-    txt = txt[m.end():m.end() + 600000]               # 단위는 이 장 안에서만 찾는다 — 앞 장 끝의 '천원'을 가져온 적이 있다(우양피앤엘 2026.06)
+    whole, txt = txt, txt[m.end():m.end() + 600000]      # 단위는 이 장 안에서만 찾는다 — 앞 장 끝의 '천원'을 가져온 적이 있다(우양피앤엘 2026.06)
     mult = first = None                               # 단위는 첫 표 앞에만 적고 매출은 둘째 표에 있는 회사(KCC) — 표에 단위가 없으면 앞 표의 단위를 잇는다
     for tm in _TABLE.finditer(txt):                   # 요약표가 비어 있으면 바로 뒤의 손익계산서
         g = grid(tm.group(0))
@@ -198,7 +199,9 @@ def revenue(txt):
         if first is None:
             first = v
         elif unit and re.search(r"손\s*익\s*계\s*산\s*서", _txt(txt[max(0, tm.start() - 3000):tm.start()])[-300:]):
-            return v if any(0.98 <= first / v / b <= 1.02 for b in (1e3, 1e-3, 1e6, 1e-6)) else first
+            if not any(0.98 <= first / v / b <= 1.02 for b in (1e3, 1e-3, 1e6, 1e-6)):
+                return first
+            return first if 0.9 <= (_seg_total(segments(whole, fy)) or 0) / first <= 1.1 else v
     return first
 
 
@@ -1348,7 +1351,7 @@ def parse_report(rep, with_tables, with_doc=False):
         print(f"  원문 없음: {rep['rcept_no']} {rep['nm']} → {'XBRL 부문 실적만' if op else '건너뜀'}")
         return {"op": op, "part": True} if op else None
     fy = int(rep["period"][:4])
-    out = {"bl": backlog(txt), "ut": utilization(txt, fy), "seg": (seg := segments(txt, fy, rev := revenue(txt))), "rd": rnd(txt, fy), "reg": regions(txt, fy, rev, _seg_total(seg)),
+    out = {"bl": backlog(txt), "ut": utilization(txt, fy), "seg": (seg := segments(txt, fy, rev := revenue(txt, fy))), "rd": rnd(txt, fy), "reg": regions(txt, fy, rev, _seg_total(seg)),
            "op": seg_profit(txt), "em": staff(txt)}
     out["one"] = not out["op"] and single_segment(txt)
     if with_doc:
