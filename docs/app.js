@@ -2790,7 +2790,13 @@
     }
     if (sub === "region") {
     const g2 = section(box, null);
-    const gq = state.unit === "Y" ? b.gq : Object.fromEntries(recentRun(Object.keys(b.gq || {}).sort()).map((p) => [p, b.gq[p]]));
+    // 국내와 나머지 하나로만 나눈 보고서는 이름을 '국내'·'해외'로 맞춘다 — 회사가 표기를 바꾸면('아시아등국외부문' → '해외') 앞 분기와 끊긴다
+    const two = (rows) => {
+      const xs = rows.filter(([n]) => n !== "합계"), at = xs.findIndex(([n]) => /^국내(부문|매출)?$/.test(n)), out = xs[1 - at];
+      return xs.length === 2 && at >= 0 && /국외|해외|수출/.test(out[0]) ? rows.map((r) => (r === xs[at] ? ["국내", r[1]] : r === out ? ["해외", r[1]] : r)) : rows;
+    };
+    const gqs = Object.keys(b.gq || {}).sort();
+    const gq = Object.fromEntries((state.unit === "Y" ? gqs : recentRun(gqs)).map((p) => [p, two(b.gq[p])]));
     const reg = unitSeries(gq, null);
     if (reg.length) stackCards(g2, "지역별", "재무제표 주석의 지역별 정보", reg);
     else card(g2, { title: "지역별 매출", data: [], series: [{ key: "x" }], empty: "보고서 주석에서 지역별 매출 표를 찾지 못했습니다(지역 구분을 공시하지 않는 회사도 많다)." });
