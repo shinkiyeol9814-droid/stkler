@@ -349,7 +349,8 @@ def do_audit(st):
     from collections import defaultdict
     cap = {str(r["code"]).zfill(6): float(r.get("mktcap") or 0) for r in st.read("universe")}
     big = set(sorted(cap, key=cap.get, reverse=True)[:300])
-    hit, n, nb = defaultdict(list), 0, 0
+    from stkler import biz
+    hit, n, nb, new = defaultdict(list), 0, 0, 0
     back = lambda p, k: (lambda t: f"{t // 12}.{t % 12 + 1:02d}")(int(p[:4]) * 12 + int(p[5:]) - 1 - k)
     for r in st.scan("biz"):
         try:
@@ -362,6 +363,7 @@ def do_audit(st):
             continue
         n += 1
         nb += c in big
+        new += (o.get("ver") or 0) >= biz.VER
         p = max(src)
         run = [back(p, 3 * i) for i in range(12)]
         first = min((x for x in src if x >= run[-1]), default=p)
@@ -371,7 +373,10 @@ def do_audit(st):
             hit["최신 보고서가 2026.09보다 옛것"].append(c)
         for k, name in (("sq", "부문 매출"), ("gq", "지역 매출"), ("rq", "연구개발비"), ("em", "직원"), ("ut", "가동률"), ("bl", "수주잔고")):
             d = {x: v for x, v in (o.get(k) or {}).items() if v}
-            if not d:
+            said = ((o.get("why") or {}).get(p) or {}).get("reg") if k == "gq" else None      # 회사가 공시하지 않음(biz.why_no_region)
+            if said and p not in d:
+                hit[f"{name}: 최신 보고서에 회사가 공시하지 않음"].append(c)
+            elif not d:
                 hit[f"{name}: 하나도 없음"].append(c)
             elif k == "em":
                 continue
@@ -384,8 +389,11 @@ def do_audit(st):
                 if not a & b:
                     hit["부문 매출: 1년 전과 이름이 하나도 안 맞음"].append(c)
         oq, one = {x: v for x, v in (o.get("oq") or {}).items() if v}, max(o.get("one") or {"": 0}) >= back(p, 12)      # 사업보고서에만 적는 회사가 많다
+        said = ((o.get("why") or {}).get(p) or {}).get("op")
         if p in oq:
             hit["부문 영업이익: 최신까지 있음"].append(c)
+        elif said in ("no", "none"):
+            hit["부문 영업이익: 최신 보고서에 회사가 공시하지 않음"].append(c)
         elif oq and max(oq) >= back(p, 12):
             hit["부문 영업이익: 최근 1년 안에 끊김"].append(c)
         elif oq:
@@ -408,6 +416,7 @@ def do_audit(st):
         if off:
             hit["부문 영업이익 표의 단위가 어긋남" + ("(최근 3년 안)" if max(off) >= run[-1] else "(옛 보고서만)")].append(c)
     print(f"biz {n:,}종목 (그중 시총 상위 300: {nb})")
+    print(f"  새 판(v{biz.VER})으로 읽은 종목: {new:,}")
     for k in sorted(hit):
         v = sorted(hit[k], key=lambda c: -cap[c])
         print(f"  {k}: {len(v):,} · 상위300 {sum(c in big for c in v)} · {','.join(v[:25])}")

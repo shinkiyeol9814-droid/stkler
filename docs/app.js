@@ -2744,18 +2744,23 @@
     if (sub === "segment") {
     const g = section(box, null);
     stackCards(g, "사업부문별", "사업보고서 '매출 및 수주상황' · 부문 간 내부거래 포함", unitSeries(b.sq, annualSeg()));
-    if (!Object.keys(b.sq || {}).length && !Object.keys(b.seg || {}).length) card(g, { title: "사업부문별 매출", data: [], series: [{ key: "x" }], empty: "보고서에서 부문별 매출 표를 찾지 못했습니다." });
+    if (!Object.keys(b.sq || {}).length && !Object.keys(b.seg || {}).length) card(g, { title: "사업부문별 매출", data: [], series: [{ key: "x" }], empty: b.why?.[Object.values(b.src || {}).sort().pop()]?.op === "one" ? "회사가 '단일부문'으로 공시해 부문별로 나눈 매출이 없습니다." : "보고서에서 부문별 매출 표를 찾지 못했습니다." });
     // 부문별 영업이익 — 재무제표 주석의 영업부문 표 [[부문, 매출, 영업이익]] (보고서마다 그 해 누적)
     const lastRep = Object.values(b.src || {}).sort().pop(), oqLast = Object.keys(b.oq || {}).sort().pop(), oneLast = Object.keys(b.one || {}).sort().pop();
     const oneSeg = !!oneLast && oneLast > (oqLast || "") && ymDiff(oneLast, lastRep) <= 12;       // 사업보고서에만 '단일부문'이라 적는 회사가 많다
+    const whyOp = b.why?.[lastRep]?.op;               // 최신 보고서에 부문별 영업이익이 없는 까닭(batch의 why_no_op) — no·none이면 회사가 공시하지 않은 것
     const oqOld = !!oqLast && state.unit !== "Y" && ymDiff(oqLast, lastRep) > 12;      // 1년 넘게 끊긴 옛 값뿐이면 지금 실적처럼 그리지 않는다('연도'에서는 옛 해로 보인다)
     const oq = oqOld ? {} : b.oq || {};
     const pick = (i) => Object.fromEntries(Object.entries(oq).map(([p, r]) => [p, r.map((x) => [x[0], x[i]])]));
     const ops = unitSeries(pick(2), null), sls = unitSeries(pick(1), null);
-    const srcOp = "재무제표 주석 '영업부문' · 매출은 같은 표(부문 간 거래 포함)";
+    const srcOp = "재무제표 주석 '영업부문' · 매출은 같은 표(부문 간 거래 포함)" + (whyOp && oqLast ? ` · ${per(lastRep)} 보고서에는 회사가 공시하지 않음` : "");
+    const oldNote = oqOld ? `\n(${per(oqLast)}까지의 옛 값은 '연도'에서 볼 수 있습니다)` : "";
     if (!ops.some((r) => Object.keys(r.v).length)) {
       card(g, { title: "사업부문별 영업이익", data: [], series: [{ key: "x" }], empty: oneSeg
-        ? "회사가 '단일부문'으로 공시해 부문별 영업이익이 없습니다.\n사업부문별로는 매출만 나눠 적는 회사입니다." + (oqOld ? `\n(${per(oqLast)}까지의 옛 값은 '연도'에서 볼 수 있습니다)` : "")
+        ? "회사가 '단일부문'으로 공시해 부문별 영업이익이 없습니다.\n사업부문별로는 매출만 나눠 적는 회사입니다." + oldNote
+        : whyOp === "no" ? "회사가 부문별 영업이익을 공시하지 않습니다.\n최신 보고서의 부문별 정보에는 매출 등 다른 항목만 있습니다." + oldNote
+        : whyOp === "none" ? "회사가 부문별 영업이익을 공시하지 않습니다.\n최신 보고서 주석에 영업부문 항목이 없습니다." + oldNote
+        : (b.ver || 0) >= 12 ? "보고서에 부문별 영업이익 표가 있는 것 같지만 아직 읽지 못했습니다(표 꼴이 다른 회사)." + oldNote
         : oqOld ? `최근 보고서 주석에서 부문별 영업이익 표를 찾지 못했습니다.\n마지막으로 읽은 값은 ${per(oqLast)}이고, '연도'에서 볼 수 있습니다.`
         : Object.keys(b.src || {}).length && (b.ver || 0) >= 3
         ? "보고서 주석에서 부문별 영업이익 표를 찾지 못했습니다(단일 부문이거나 표 꼴이 다른 회사)."
@@ -2795,11 +2800,45 @@
       const xs = rows.filter(([n]) => n !== "합계"), at = xs.findIndex(([n]) => /^국내(부문|매출)?$/.test(n)), out = xs[1 - at];
       return xs.length === 2 && at >= 0 && /국외|해외|수출/.test(out[0]) ? rows.map((r) => (r === xs[at] ? ["국내", r[1]] : r === out ? ["해외", r[1]] : r)) : rows;
     };
-    const gqs = Object.keys(b.gq || {}).sort();
-    const gq = Object.fromEntries((state.unit === "Y" ? gqs : recentRun(gqs)).map((p) => [p, two(b.gq[p])]));
-    const reg = unitSeries(gq, null);
-    if (reg.length) stackCards(g2, "지역별", "재무제표 주석의 지역별 정보", reg);
-    else card(g2, { title: "지역별 매출", data: [], series: [{ key: "x" }], empty: "보고서 주석에서 지역별 매출 표를 찾지 못했습니다(지역 구분을 공시하지 않는 회사도 많다)." });
+    // 보고서마다 지역을 나누는 기준이 다를 수 있다 — 법인 소재지(주석) · 고객 위치(주석의 다른 표) · 내수/수출(매출실적 표, b.gb). 섞이면 국내 비중이 분기마다 널뛴다(삼성중공업 98% ↔ 8%)
+    const home = (p) => { const r = b.gq[p], t = r.reduce((a, x) => a + x[1], 0); return t ? r.filter((x) => /^국내/.test(x[0])).reduce((a, x) => a + x[1], 0) / t : 0; };
+    const gap = (p, q) => Math.abs(home(p) - home(q)), basis = (p) => !!b.gb?.[p];
+    const gqAll = Object.keys(b.gq || {}).sort(), yr = gqAll.filter((p) => +p.slice(5, 7) === acc);
+    const look = state.unit !== "Q" && yr.length ? yr.slice(-1) : gqAll.slice(-8);          // 연도·4분기 누적은 사업보고서 기준, 분기는 최근 보고서가 많이 쓰는 기준
+    const nSales = look.filter(basis).length, ref = nSales * 2 === look.length ? basis(look[look.length - 1]) : nSales * 2 > look.length;
+    const same = gqAll.filter((p) => basis(p) === ref);
+    const near = (p) => same.reduce((a, q) => (Math.abs(ymDiff(p, q)) < Math.abs(ymDiff(p, a)) ? q : a));
+    const gqs = gqAll.filter((p) => basis(p) === ref || (same.length && gap(p, near(p)) <= 0.15))
+      .filter((p, i, xs) => {                                                          // 앞뒤 보고서는 비슷한데 혼자 다르면 뺀다(가까운 다섯 보고서의 가운데 값과 견줌)
+        const w = xs.slice(Math.max(0, Math.min(i - 2, xs.length - 5))).slice(0, 5).map(home).sort((x, y) => x - y);
+        return w.length < 4 || Math.abs(home(p) - w[w.length >> 1]) <= 0.25;
+      });
+    const cutOff = gqAll.slice(-8).filter((p) => !gqs.includes(p));
+    const same1 = (rows) => {                         // 같은 곳을 달리 적은 이름을 하나로
+      const o = {};
+      for (const [n, v] of rows) { const k = /^(아메리카|미주지역)$/.test(n) ? "미주" : /^(아시아|유럽|중동)지역$/.test(n) ? n.slice(0, -2) : n; o[k] = (o[k] || 0) + v; }
+      return Object.entries(o);
+    };
+    const src = state.unit === "Y" ? gqs : recentRun(gqs);
+    const reg = unitSeries(Object.fromEntries(src.map((p) => [p, two(same1(b.gq[p]))])), null);
+    // 나라별로 나눈 보고서와 국내·해외로만 나눈 보고서가 섞이면 빼기가 안 돼 나라별 값이 빈다(기아 2025년) — 두 기간 넘게 비거나 최신이 비면 모두 국내·해외로 그린다
+    const lump = (rows) => { const o = { 국내: 0, 해외: 0 }; for (const [n, v] of rows) if (n !== "합계") o[/^국내/.test(n) ? "국내" : "해외"] += v; return Object.entries(o); };
+    const whole = Object.fromEntries(unitSeries(Object.fromEntries(src.map((p) => [p, lump(b.gq[p])])), null).map((r) => [r.ym, r.v]));
+    const shown = new Set(Object.keys(reg[reg.length - 1]?.v || {}));                       // 카드는 최신 기간에 있는 이름만 그린다
+    const torn = reg.map((r) => {
+      const w = whole[r.ym], t = w && w.국내 + w.해외;
+      return !!t && Math.abs(Object.entries(r.v).reduce((x, [n, v]) => x + (n === "합계" || !shown.has(n) ? 0 : v || 0), 0) / t - 1) > 0.05;
+    });
+    const lumped = state.unit !== "Y" && (torn[torn.length - 1] || torn.filter(Boolean).length > 1);
+    if (lumped) for (const r of reg) if (whole[r.ym]) r.v = whole[r.ym];
+    const lastRep = Object.values(b.src || {}).sort().pop(), whyReg = b.why?.[lastRep]?.reg;
+    if (reg.length) stackCards(g2, "지역별", "재무제표 주석의 지역별 정보(없으면 매출실적 표의 내수·수출)" + (whyReg ? ` · ${per(lastRep)} 보고서에는 회사가 공시하지 않음` : "") + (cutOff.length ? ` · 지역 기준이 다른 ${cutOff.map(per).join("·")} 보고서는 뺌` : "") + (lumped ? " · 나라별로 나누지 않은 보고서가 있어 국내·해외로 묶음(나라별은 '연도')" : ""), reg);
+    else card(g2, { title: "지역별 매출", data: [], series: [{ key: "x" }], empty:
+      whyReg === "kr" ? "회사가 지역별 매출을 나눠 공시하지 않습니다.\n보고서에 매출이 모두 또는 대부분 국내에서 나온다고 적은 회사입니다."
+      : whyReg === "no" ? "회사가 지역별 매출을 공시하지 않습니다.\n최신 보고서에 국내·해외로 나눈 매출 표가 없습니다."
+      : gqAll.length ? "지역별 매출이 있는 보고서가 적어 이 단위로는 이을 수 없습니다. 위의 단위를 바꿔 보세요."
+      : (b.ver || 0) >= 12 ? "보고서에 지역별 매출 표가 있는 것 같지만 아직 읽지 못했습니다(표 꼴이 다른 회사)."
+      : "보고서에서 지역별 매출을 찾지 못했습니다. 새벽 배치가 다시 읽는 중입니다." });
 
     }
 
